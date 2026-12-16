@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    name: gofmt + vet + test + fuzz
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: service/go.mod
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt found unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      # Full suite, including the exact sampler proof and the 10^6-roll
+      # seeded distribution battery.
+      - name: go test
+        run: go test ./...
+
+      # The race detector on everything but the battery (it's 10x slower).
+      - name: go test -race -short
+        run: go test -race -short ./...
+
+      - name: fuzz (parser + evaluator)
+        run: go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s

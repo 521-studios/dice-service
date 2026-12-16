@@ -1,0 +1,7 @@
+function.zip
+bootstrap
+.env
+.env.*
+terraform/.terraform/
+terraform/tfplan*
+.DS_Store
