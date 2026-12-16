@@ -64,3 +64,18 @@ func TestHealthz(t *testing.T) {
 		t.Errorf("unknown route: %d", rec.Code)
 	}
 }
+
+func TestOriginSecretIsTrimmed(t *testing.T) {
+	// A secret saved with a trailing newline must still match the header
+	// CloudFront sends, which can't carry one.
+	h, err := New([]string{"abc123\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, h, "GET", "/api/dice/healthz", "abc123"); rec.Code != 200 {
+		t.Errorf("trimmed secret: %d", rec.Code)
+	}
+	if _, err := New([]string{" \n", ""}); err == nil {
+		t.Error("an all-whitespace secret was accepted")
+	}
+}

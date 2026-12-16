@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/521studios/dice-service/internal/api"
@@ -17,7 +18,8 @@ import (
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Under Lambda's 10 s init limit, so a hung call logs its own error.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	secretID := os.Getenv("ORIGIN_VERIFY_SECRET_ID")
@@ -39,7 +41,11 @@ func main() {
 		case stage == "AWSPREVIOUS" && errors.As(err, &notFound): // never rotated
 		case err != nil:
 			log.Fatalf("startup: origin-verify secret %s: %v", stage, err)
-		case sec.SecretString != nil:
+		case sec.SecretString == nil || strings.TrimSpace(*sec.SecretString) == "":
+			if stage == "AWSCURRENT" {
+				log.Fatalf("startup: origin-verify secret: AWSCURRENT has no string value")
+			}
+		default:
 			originVerify = append(originVerify, *sec.SecretString)
 		}
 	}

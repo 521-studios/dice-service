@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 // OriginVerifyHeader carries the shared secret CloudFront adds to every
@@ -14,11 +15,12 @@ const OriginVerifyHeader = "X-Origin-Verify"
 
 // New returns the deployed handler behind the origin gate. originVerify holds
 // every accepted value: the secret's AWSCURRENT and, during a rotation, its
-// AWSPREVIOUS. Empty values are ignored; at least one must be set.
+// AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
+// whitespace; empty values are ignored; at least one must be set.
 func New(originVerify []string) (http.Handler, error) {
 	var accepted [][]byte
 	for _, v := range originVerify {
-		if v != "" {
+		if v = strings.TrimSpace(v); v != "" {
 			accepted = append(accepted, []byte(v))
 		}
 	}
