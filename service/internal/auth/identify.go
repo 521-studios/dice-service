@@ -1,0 +1,97 @@
+package auth
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Caller is who a request is attributed to.
+type Caller struct {
+	Kind CallerKind
+	// Sub is the user for user and PAT tokens, and the client id for a
+	// service token (the API resolves on_behalf_of itself). "" if anonymous.
+	Sub string
+}
+
+type CallerKind string
+
+const (
+	Anonymous CallerKind = "anonymous"
+	User      CallerKind = "user"    // a 521 SPA's sign-in token
+	PAT       CallerKind = "pat"     // a user-minted API token
+	Service   CallerKind = "service" // a backend's client-credentials token
+)
+
+// Rules says which tokens the dice service accepts. An empty audience turns
+// that kind of token off.
+type Rules struct {
+	UserAudiences   []string // every 521 SPA client id
+	PATAudience     string   // dice-<env>-api
+	PATScope        string   // dice.write for rolls, dice.read for history
+	ServiceAudience string   // dice-<env>-svc
+	ServiceScope    string   // dice:roll
+}
+
+// ErrUnauthorized wraps every reason a presented credential was refused.
+var ErrUnauthorized = errors.New("unauthorized")
+
+// Identify reads at most one credential: a service token in X-Service-Token,
+// or a user or PAT token in Authorization: Bearer or X-Access-Token. No
+// credential is Anonymous. A credential that fails to verify is an error,
+// never a silent fall back to Anonymous. v may be nil when no issuer is
+// configured, in which case any credential is refused.
+func (v *Verifier) Identify(r *http.Request, rules Rules) (Caller, error) {
+	svc := strings.TrimSpace(r.Header.Get(ServiceTokenHeader))
+	user := bearerToken(r)
+	switch {
+	case svc == "" && user == "":
+		return Caller{Kind: Anonymous}, nil
+	case svc != "" && user != "":
+		return Caller{}, fmt.Errorf("%w: send one credential, not a service token and a user token", ErrUnauthorized)
+	case v == nil:
+		return Caller{}, fmt.Errorf("%w: sign-in isn't configured here", ErrUnauthorized)
+	case svc != "":
+		return v.identifyService(r, svc, rules)
+	}
+	tok, err := v.verify(r.Context(), user, "")
+	if err != nil {
+		return Caller{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+	}
+	aud := tok.Audience()
+	switch {
+	case rules.PATAudience != "" && slices.Contains(aud, rules.PATAudience):
+		if !hasScope(tok, rules.PATScope) {
+			return Caller{}, fmt.Errorf("%w: API token lacks scope %q", ErrUnauthorized, rules.PATScope)
+		}
+		return Caller{Kind: PAT, Sub: tok.Subject()}, nil
+	case slices.ContainsFunc(aud, func(a string) bool { return slices.Contains(rules.UserAudiences, a) }):
+		return Caller{Kind: User, Sub: tok.Subject()}, nil
+	}
+	// A service audience in a user header lands here too: service tokens only
+	// ever ride in X-Service-Token.
+	return Caller{}, fmt.Errorf("%w: token audience %v isn't accepted here", ErrUnauthorized, aud)
+}
+
+func (v *Verifier) identifyService(r *http.Request, raw string, rules Rules) (Caller, error) {
+	if rules.ServiceAudience == "" {
+		return Caller{}, fmt.Errorf("%w: service tokens aren't accepted here", ErrUnauthorized)
+	}
+	tok, err := v.verify(r.Context(), raw, rules.ServiceAudience)
+	switch {
+	case err != nil:
+	case tok.Expiration().IsZero(): // jwx accepts a token with no exp
+		err = errors.New("service token has no exp")
+	case time.Until(tok.Expiration()) > maxServiceTTL:
+		err = errors.New("service token lives longer than 5 minutes")
+	case !hasScope(tok, rules.ServiceScope):
+		err = fmt.Errorf("service token lacks scope %q", rules.ServiceScope)
+	}
+	if err != nil {
+		return Caller{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+	}
+	return Caller{Kind: Service, Sub: tok.Subject()}, nil
+}

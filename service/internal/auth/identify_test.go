@@ -1,0 +1,95 @@
+package auth
+
+import (
+	"errors"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v2/jwt"
+)
+
+func TestIdentify(t *testing.T) {
+	tp := newTestProvider(t)
+	defer tp.close()
+	v := tp.verifier(t)
+	rules := Rules{
+		UserAudiences:   []string{"lets-roll-web", "encounter-builder-web"},
+		PATAudience:     "dice-test-api",
+		PATScope:        "dice.write",
+		ServiceAudience: "dice-test-svc",
+		ServiceScope:    "dice:roll",
+	}
+	mint := func(aud, scope string, ttl time.Duration) string {
+		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			b = b.Audience([]string{aud}).Expiration(time.Now().Add(ttl))
+			if scope != "" {
+				b = b.Claim("scope", scope)
+			}
+			return b
+		})
+	}
+	spa := mint("encounter-builder-web", "", 15*time.Minute)
+	pat := mint("dice-test-api", "dice.read dice.write", time.Hour)
+	svc := mint("dice-test-svc", "dice:roll", 5*time.Minute)
+
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		kind    CallerKind // "" = refused
+	}{
+		{"no credential", nil, Anonymous},
+		{"SPA bearer", map[string]string{"Authorization": "Bearer " + spa}, User},
+		{"SPA X-Access-Token", map[string]string{"X-Access-Token": spa}, User},
+		{"PAT", map[string]string{"Authorization": "Bearer " + pat}, PAT},
+		{"service", map[string]string{ServiceTokenHeader: svc}, Service},
+		{"bad token is refused, not anonymous", map[string]string{"Authorization": "Bearer nope"}, ""},
+		{"unlisted audience", map[string]string{"Authorization": "Bearer " + mint("party-treasure-web", "", time.Minute)}, ""},
+		{"PAT without the scope", map[string]string{"Authorization": "Bearer " + mint("dice-test-api", "dice.read", time.Hour)}, ""},
+		{"service token as a bearer", map[string]string{"Authorization": "Bearer " + svc}, ""},
+		{"user token as a service token", map[string]string{ServiceTokenHeader: spa}, ""},
+		{"service token without the scope", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "eb:pull", 5*time.Minute)}, ""},
+		{"service token living too long", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "dice:roll", time.Hour)}, ""},
+		{"two credentials", map[string]string{ServiceTokenHeader: svc, "Authorization": "Bearer " + spa}, ""},
+	} {
+		r := httptest.NewRequest("POST", "/api/dice/roll", nil)
+		for k, val := range tc.headers {
+			r.Header.Set(k, val)
+		}
+		c, err := v.Identify(r, rules)
+		switch {
+		case tc.kind == "" && !errors.Is(err, ErrUnauthorized):
+			t.Errorf("%s: got %+v, %v; want refused", tc.name, c, err)
+		case tc.kind != "" && (err != nil || c.Kind != tc.kind):
+			t.Errorf("%s: got %+v, %v; want %s", tc.name, c, err, tc.kind)
+		case tc.kind == User || tc.kind == PAT:
+			if c.Sub != "42" {
+				t.Errorf("%s: sub %q", tc.name, c.Sub)
+			}
+		}
+	}
+
+	// Kinds switched off by an empty audience are refused.
+	off := Rules{UserAudiences: rules.UserAudiences}
+	for name, h := range map[string][2]string{
+		"PAT off":     {"Authorization", "Bearer " + pat},
+		"service off": {ServiceTokenHeader, svc},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set(h[0], h[1])
+		if _, err := v.Identify(r, off); !errors.Is(err, ErrUnauthorized) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// No issuer configured: anonymous still works, any credential is refused.
+	var none *Verifier
+	if c, err := none.Identify(httptest.NewRequest("POST", "/", nil), rules); err != nil || c.Kind != Anonymous {
+		t.Errorf("nil verifier, anonymous: %+v %v", c, err)
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+spa)
+	if _, err := none.Identify(r, rules); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("nil verifier, token: %v", err)
+	}
+}
