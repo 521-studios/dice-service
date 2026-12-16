@@ -96,6 +96,10 @@ func TestFailClosed(t *testing.T) {
 	_, checks["runs, empty"] = Runs(nil, 6)
 	_, ps := Autocorrelation(stuck, 1)
 	checks["autocorrelation, stuck"] = ps[0]
+	_, checks["chi-squared, nil"] = ChiSquared(nil)
+	_, checks["KS, nil"] = KS(nil)
+	_, ps = Autocorrelation([]int{3, 4, 2}, 2)
+	checks["autocorrelation, lag 2 of 3"] = ps[1]
 	_, checks["binomial, q=0"] = BinomialZ(1, 10, 0)
 	for name, p := range checks {
 		if p != 0 {
@@ -106,4 +110,13 @@ func TestFailClosed(t *testing.T) {
 	if _, p := ChiSquared([]int{50}); p != 1 {
 		t.Errorf("d1 chi-squared p = %v", p)
 	}
+}
+
+func TestChiSquaredExpectedLengthMismatchPanics(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no panic")
+		}
+	}()
+	ChiSquaredExpected([]int{1, 2, 3}, []float64{0.5, 0.5})
 }

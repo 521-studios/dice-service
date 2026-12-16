@@ -140,6 +140,10 @@ func TestCritAndFumble(t *testing.T) {
 		{Formula{Formula: "1d20", FumbleRange: ip(2)}, 2, false, true},
 		{Formula{Formula: "1d20", FumbleRange: ip(0)}, 1, false, false},
 		{Formula{Formula: "1d20", CriticalRange: ip(21)}, 20, false, false},
+		{Formula{Formula: "1d20", FumbleRange: ip(20)}, 20, false, true},
+		// overlapping ranges (lets-roll's editor allows them): fumble wins
+		{Formula{Formula: "1d20", CriticalRange: ip(18), FumbleRange: ip(18)}, 18, false, true},
+		{Formula{Formula: "1d20", CriticalRange: ip(18), FumbleRange: ip(18)}, 19, true, false},
 		// the natural face decides, not the section's value
 		{Formula{Formula: "1d20t10"}, 15, false, false}, // value 1 (a success count)
 		{Formula{Formula: "1d20t10"}, 20, true, false},
@@ -161,8 +165,17 @@ func TestCritOnExplodedD20UsesTheNaturalFace(t *testing.T) {
 	if s := r.Sections[0]; !s.Critical || s.Total != 23 {
 		t.Errorf("%+v", s)
 	}
-	r = rollS(t, Structured{Formulas: []Formula{{Formula: "1d20e19"}}}, nil, 19, 1)
-	if s := r.Sections[0]; s.Critical || s.Fumble { // natural 19, not a crit
+	r = rollS(t, Structured{Formulas: []Formula{{Formula: "1d20e19"}}}, nil, 19, 20, 3)
+	if s := r.Sections[0]; s.Critical || s.Fumble { // natural 19; the 20 exploded from it
+		t.Errorf("%+v", s)
+	}
+	r = rollS(t, Structured{Formulas: []Formula{{Formula: "1d20e2", FumbleRange: ip(2)}}}, nil, 2, 15, 1)
+	if s := r.Sections[0]; !s.Fumble { // natural 2 is a fumble, though 15 tops the tally
+		t.Errorf("%+v", s)
+	}
+	// Advantage compares natural faces: natural 18 beats natural 15 (+20 exploded).
+	r = rollS(t, Structured{RollMode: "advantage", Formulas: []Formula{{Formula: "1d20e15"}}}, nil, 15, 20, 1, 18, 2)
+	if s := r.Sections[0]; s.Result[0].natural != 18 || s.Total != 20 {
 		t.Errorf("%+v", s)
 	}
 }
@@ -212,6 +225,11 @@ func TestPhysicalAboveRerollIsKept(t *testing.T) {
 	if r.Total != 6 {
 		t.Errorf("%+v", r)
 	}
+	// r5 on the d20 doesn't touch a physical d6 showing 3.
+	r = rollS(t, Structured{Formulas: []Formula{{Formula: "1d20r5+1d6"}}}, []Physical{{Die: 6, Face: 3}}, 9)
+	if r.Total != 12 {
+		t.Errorf("%+v", r)
+	}
 }
 
 func TestPhysicalCritUsesFormulaRanges(t *testing.T) {
@@ -243,9 +261,11 @@ func TestStructuredErrors(t *testing.T) {
 		{"rerolled physical", Structured{Formulas: []Formula{{Formula: "1d20r5"}}}, []Physical{{Die: 20, Face: 3}}, -1, "physical[0]: r5 would reroll this 3"},
 		{"rerolled physical, other section", Structured{Formulas: []Formula{{Formula: "1d20"}, {Formula: "1d20r5"}}}, []Physical{{Die: 20, Face: 5}}, -1, "r5 would reroll this 5"},
 		{"crit range too high", Structured{Formulas: []Formula{{Formula: "1d20", CriticalRange: ip(22)}}}, nil, 0, "critical_range (22)"},
-		{"fumble >= crit", Structured{Formulas: []Formula{{Formula: "1d20", FumbleRange: ip(25)}}}, nil, 0, "fumble_range (25)"},
+		{"crit range zero", Structured{Formulas: []Formula{{Formula: "1d20", CriticalRange: ip(0)}}}, nil, 0, "critical_range (0)"},
+		{"fumble too high", Structured{Formulas: []Formula{{Formula: "1d20", FumbleRange: ip(21)}}}, nil, 0, "fumble_range (21)"},
 		{"fumble negative", Structured{Formulas: []Formula{{Formula: "1d6"}, {Formula: "1d20", FumbleRange: ip(-1)}}}, nil, 1, "fumble_range (-1)"},
 		{"huge integer", Structured{Formulas: []Formula{{Formula: "99999999999999999999"}}}, nil, 0, "too large"},
+		{"huge negative integer", Structured{Formulas: []Formula{{Formula: "-1000000000000001"}}}, nil, 0, "too large"},
 		{"explosions in section", Structured{Formulas: []Formula{{Formula: "5"}, {Formula: "999d6e2"}}}, nil, 1, "explosions"},
 	} {
 		_, err := RollStructured(tc.s, tc.phys, Seeded(1))

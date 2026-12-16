@@ -31,6 +31,9 @@ func ChiSquaredExpected(counts []int, probs []float64) (stat, p float64) {
 	for _, c := range counts {
 		n += c
 	}
+	if n == 0 {
+		return 0, 0
+	}
 	for i, c := range counts {
 		exp := float64(n) * probs[i]
 		d := float64(c) - exp
@@ -46,6 +49,9 @@ func KS(counts []int) (d, p float64) {
 	n := 0
 	for _, c := range counts {
 		n += c
+	}
+	if n == 0 {
+		return 0, 0
 	}
 	cum := 0
 	for i, c := range counts {
@@ -108,6 +114,10 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 		}
 		rk := num / denom
 		r = append(r, rk)
+		if n-lag < 2 { // too few pairs to say anything
+			p = append(p, 0)
+			continue
+		}
 		p = append(p, failClosed(math.Erfc(math.Abs(rk)*math.Sqrt(float64(n))/math.Sqrt2)))
 	}
 	return r, p

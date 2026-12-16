@@ -22,6 +22,7 @@ type Section struct {
 	Sign     string `json:"sign,omitempty"`
 	Critical bool   `json:"critical,omitempty"`
 	Fumble   bool   `json:"fumble,omitempty"`
+	natural  int    // the first face rolled: crit/fumble and advantage read it
 }
 
 // Result is a rolled expression.
@@ -119,6 +120,7 @@ func (d *Dice) roll(src Source) (s Section, ok bool) {
 			extra++
 		}
 	}
+	natural := faces[0]
 	slices.SortFunc(faces, func(a, b int) int { return b - a })
 	tally := slices.Clone(faces)
 
@@ -139,5 +141,5 @@ func (d *Dice) roll(src Source) (s Section, ok bool) {
 			v += f
 		}
 	}
-	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally}, true
+	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally, natural: natural}, true
 }

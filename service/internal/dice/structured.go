@@ -92,8 +92,10 @@ func prepare(f Formula) (section, error) {
 	if f.FumbleRange != nil {
 		s.fumble = *f.FumbleRange
 	}
-	if s.fumble < 0 || s.fumble >= s.crit || s.crit > 21 {
-		return s, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("need 0 ≤ fumble_range (%d) < critical_range (%d) ≤ 21", s.fumble, s.crit)}
+	// lets-roll's shortcut editor offers each range 1..20 on its own, so
+	// overlapping ranges are valid (fumble wins, as in roll.rb).
+	if s.crit < 1 || s.crit > 21 || s.fumble < 0 || s.fumble > 20 {
+		return s, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("critical_range (%d) must be 1 to 21 and fumble_range (%d) 0 to 20", s.crit, s.fumble)}
 	}
 	switch {
 	case f.Formula == "":
@@ -209,22 +211,22 @@ func (e *Expr) hasD20() bool {
 func firstD20(ss []Section) int {
 	for _, s := range ss {
 		if s.Formula == "1d20" {
-			return s.Tally[0]
+			return s.natural
 		}
 	}
 	return 0
 }
 
-// MarkExtremes flags 1d20 sections whose natural face (the highest in the
-// tally, so the first of an explosion chain) is <= fumble or >= crit. It
-// reads the face, not the section's value, so 1d20t10 or 1d20e can't be
-// marked by a success count or an exploded total.
+// MarkExtremes flags 1d20 sections whose natural face (the first die
+// rolled, before any explosion) is <= fumble or >= crit; fumble wins when the
+// ranges overlap. It reads the face, not the section's value, so 1d20t10 or
+// 1d20e can't be marked by a success count or an exploded total.
 func MarkExtremes(ss []Section, crit, fumble int) {
 	for i := range ss {
 		if ss[i].Formula != "1d20" {
 			continue
 		}
-		switch f := ss[i].Tally[0]; {
+		switch f := ss[i].natural; {
 		case f <= fumble:
 			ss[i].Fumble = true
 		case f >= crit:

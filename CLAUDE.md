@@ -22,7 +22,7 @@ Structured formulas (lets-roll's shape in and out):
 - A section that's only a signed integer, of any length, skips the parser (lets-roll's `is_i?`; the browser sends `-5`).
 - `variables` label later sections, as lets-roll's `_handle_variable_label` does.
 - Advantage applies to any formula with a `1d20` term (`d20+5` and `1d20e` included; lets-roll's regex missed those).
-- Crit/fumble read the natural face (the tally's highest), not the section value, so `1d20t10` and `1d20e` aren't mis-marked. Ranges need 0 ≤ fumble < crit ≤ 21.
+- Crit/fumble and advantage's comparison read the natural face (the first die rolled, before explosions), not the section value or the tally's highest, so `1d20t10` and `1d20e15` aren't mis-marked. Ranges: crit 1 to 21, fumble 0 to 20; overlap is allowed (lets-roll's editor permits it) and fumble wins.
 - A physical face that a reroll option would throw away is a 400. We can't reroll a real die, and swapping in an RNG face would mislabel the roll.
 
 Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`, `sign`, `critical`/`fumble`), so its frontend renders them unchanged. A section's `formula` is `NdM` without options, as today.
