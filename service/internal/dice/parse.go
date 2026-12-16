@@ -6,7 +6,7 @@
 //	term    = number | [number] ("d"|"D") number { option }
 //	option  = "e"[N] | "d"N | "dh"N | "k"N | "kl"N | "r"N | "t"N
 //	op      = "+" | "-" | "*" | "/"     (left to right, floor division)
-//	number  = 1 to 3 digits
+//	number  = 0 to 1000 (at most 4 digits)
 //
 // Spaces are allowed between tokens. A repeated option keeps its last value.
 // An option value of 0 turns the option off, as in DiceBag.
@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	MaxNumber = 999 // 3-digit cap on every number, as DiceBag
-	MaxLength = 256 // longest expression accepted, in bytes
+	MaxNumber = 1000 // cap on every number: DiceBag's was 999, raised for d1000
+	MaxLength = 256  // longest expression accepted, in bytes
 )
 
 // Error is a bad expression or request: the API turns it into a 400.
@@ -168,7 +168,7 @@ func (p *parser) rest() string {
 	return r
 }
 
-// number reads 1 to 3 digits; ok is false when there's no digit here.
+// number reads 0 to MaxNumber; ok is false when there's no digit here.
 func (p *parser) number() (n int, ok bool, err error) {
 	start := p.i
 	for p.i < len(p.s) && p.s[p.i] >= '0' && p.s[p.i] <= '9' {
@@ -177,10 +177,13 @@ func (p *parser) number() (n int, ok bool, err error) {
 	if p.i == start {
 		return 0, false, nil
 	}
-	if p.i-start > 3 {
-		return 0, false, p.errAt(start, "numbers are limited to 3 digits (999)")
+	if p.i-start > 4 {
+		return 0, false, p.errAt(start, "numbers are limited to 1000")
 	}
 	n, _ = strconv.Atoi(p.s[start:p.i])
+	if n > MaxNumber {
+		return 0, false, p.errAt(start, "numbers are limited to 1000")
+	}
 	return n, true, nil
 }
 
