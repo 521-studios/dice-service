@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/521studios/dice-service/internal/dice"
 )
 
 // OriginVerifyHeader carries the shared secret CloudFront adds to every
@@ -27,11 +29,19 @@ func New(originVerify []string) (http.Handler, error) {
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, routes()), nil
+	s := &server{src: func() dice.Source { return dice.CryptoSource }}
+	return requireOrigin(accepted, s.routes()), nil
 }
 
-func routes() http.Handler {
+// server holds what the handlers share. src is a func so tests can script
+// faces per request.
+type server struct {
+	src func() dice.Source
+}
+
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/dice/roll", s.roll)
 	mux.HandleFunc("GET /api/dice/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
