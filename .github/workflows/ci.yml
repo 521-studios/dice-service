@@ -41,4 +41,7 @@ jobs:
         run: go test -race -short ./...
 
       - name: fuzz (parser + evaluator)
-        run: go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s
+        run: go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=45s
+
+      - name: fuzz (structured formulas)
+        run: go test ./internal/dice -run '^$' -fuzz=FuzzStructured -fuzztime=30s

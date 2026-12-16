@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/quick"
 )
@@ -41,11 +42,8 @@ func genDice(r *rand.Rand) *Dice {
 	if d.Sides > 1 && r.Intn(3) == 0 {
 		d.Reroll = r.Intn(d.Sides)
 	}
-	if r.Intn(3) == 0 {
-		d.Explode = d.Sides
-		if d.Sides > 1 && r.Intn(2) == 0 {
-			d.Explode = 2 + r.Intn(d.Sides-1)
-		}
+	if lo := d.Reroll + 2; lo <= d.Sides && r.Intn(3) == 0 {
+		d.Explode = lo + r.Intn(d.Sides-lo+1) // above reroll+1, or it never stops
 	}
 	if r.Intn(4) == 0 {
 		d.Target = 1 + r.Intn(d.Sides)
@@ -54,11 +52,16 @@ func genDice(r *rand.Rand) *Dice {
 		d.Drop = r.Intn(d.Count)
 		d.DropHigh = r.Intn(d.Count - d.Drop)
 		left := d.Count - d.Drop - d.DropHigh
-		switch r.Intn(3) {
-		case 0:
-			d.Keep = 1 + r.Intn(left)
-		case 1:
-			d.KeepLow = 1 + r.Intn(left)
+		if d.Drop+d.DropHigh > 0 {
+			left-- // DiceBag's conflict rule: drops + keep < count
+		}
+		if left > 0 {
+			switch r.Intn(3) {
+			case 0:
+				d.Keep = 1 + r.Intn(left)
+			case 1:
+				d.KeepLow = 1 + r.Intn(left)
+			}
 		}
 	}
 	return d
@@ -139,6 +142,9 @@ func TestPropertyTotalWithinBounds(t *testing.T) {
 	err := quick.Check(func(g genExpr) bool {
 		r, err := g.E.Roll(src)
 		if err != nil {
+			if strings.Contains(err.Error(), "explosions") {
+				return true // TestExplodeLimit covers the cap
+			}
 			t.Logf("%s: %v", g.E, err)
 			return false
 		}
@@ -161,7 +167,10 @@ func TestPropertyTallyExplodeReroll(t *testing.T) {
 	src := Seeded(11)
 	err := quick.Check(func(seed int64) bool {
 		d := genDice(rand.New(rand.NewSource(seed)))
-		s := d.roll(src)
+		s, ok := d.roll(src)
+		if !ok {
+			return true // past MaxExplosions: TestExplodeLimit covers it
+		}
 		triggers := 0
 		for _, f := range s.Tally {
 			if f <= d.Reroll || f > d.Sides {
@@ -172,8 +181,7 @@ func TestPropertyTallyExplodeReroll(t *testing.T) {
 				triggers++
 			}
 		}
-		extra := len(s.Tally) - d.Count
-		if extra < MaxExplosions && extra != triggers {
+		if extra := len(s.Tally) - d.Count; extra != triggers {
 			t.Logf("%+v: %d dice, %d triggers, tally %v", d, len(s.Tally), triggers, s.Tally)
 			return false
 		}
@@ -195,7 +203,7 @@ func TestPropertyKeep(t *testing.T) {
 		} else {
 			d.Keep = n
 		}
-		sec := d.roll(src)
+		sec, _ := d.roll(src)
 		kept := sec.Tally[:n]
 		if low {
 			kept = sec.Tally[len(sec.Tally)-n:]

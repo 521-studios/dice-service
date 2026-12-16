@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// MaxExplosions bounds the extra dice one term may add by exploding, so
-	// "1d1e" or "999d6e2" can't loop forever. Past it, dice stop exploding.
+	// MaxExplosions bounds the extra dice one term may add by exploding.
+	// Past it the roll is a 400, never a silently truncated result.
 	MaxExplosions = 1000
 	// MaxTotal bounds every intermediate value; past it the roll is a 400.
 	MaxTotal = 1_000_000_000_000_000
@@ -31,14 +31,17 @@ type Result struct {
 	Sections []Section
 }
 
-// Roll evaluates the expression with src. The only runtime errors are
-// division by zero and a value past MaxTotal.
+// Roll evaluates the expression with src. The runtime errors are division by
+// zero, a value past MaxTotal and explosions past MaxExplosions.
 func (e *Expr) Roll(src Source) (Result, error) {
 	r := Result{Label: e.Label, Sections: make([]Section, 0, len(e.Terms))}
 	for i, t := range e.Terms {
 		s := Section{Formula: strconv.Itoa(t.Const), Value: t.Const}
 		if t.Dice != nil {
-			s = t.Dice.roll(src)
+			var ok bool
+			if s, ok = t.Dice.roll(src); !ok {
+				return Result{}, &Error{Formula: -1, Pos: t.Pos, Msg: fmt.Sprintf("more than %d explosions; roll fewer dice", MaxExplosions)}
+			}
 		}
 		if i == 0 {
 			r.Total = s.Value
@@ -99,14 +102,18 @@ func (d *Dice) rollDie(src Source) int {
 }
 
 // roll matches DiceBag's RollPart: roll (and explode), sort high to low, keep
-// that as the tally, then drop/keep, then sum or count successes.
-func (d *Dice) roll(src Source) Section {
+// that as the tally, then drop/keep, then sum or count successes. ok is false
+// when the explosions pass MaxExplosions.
+func (d *Dice) roll(src Source) (s Section, ok bool) {
 	faces := make([]int, 0, d.Count)
 	extra := 0
 	for range d.Count {
 		f := d.rollDie(src)
 		faces = append(faces, f)
-		for d.Explode > 0 && f >= d.Explode && extra < MaxExplosions {
+		for d.Explode > 0 && f >= d.Explode {
+			if extra == MaxExplosions {
+				return Section{}, false
+			}
 			f = d.rollDie(src)
 			faces = append(faces, f)
 			extra++
@@ -132,5 +139,5 @@ func (d *Dice) roll(src Source) Section {
 			v += f
 		}
 	}
-	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally}
+	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally}, true
 }

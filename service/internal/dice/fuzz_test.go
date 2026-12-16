@@ -37,3 +37,26 @@ func FuzzRoll(f *testing.F) {
 		}
 	})
 }
+
+// FuzzStructured covers modes, ranges, integer sections and physical faces.
+func FuzzStructured(f *testing.F) {
+	f.Add("1d20+5", "advantage", 20, 17, 19, 1)
+	f.Add("1d20r5", "misfortune", 20, 3, 20, 1)
+	f.Add("-5", "", 6, 6, 20, 1)
+	f.Add("2d6+1d20e", "fortune", 6, 0, 0, 25)
+	src := Seeded(2)
+	f.Fuzz(func(t *testing.T, expr, mode string, die, face, crit, fumble int) {
+		s := Structured{RollMode: mode, Formulas: []Formula{{Formula: expr, CriticalRange: &crit, FumbleRange: &fumble}, {Formula: "1d20"}}}
+		r, err := RollStructured(s, []Physical{{Die: die, Face: face}}, src)
+		var de *Error
+		if err != nil {
+			if !errors.As(err, &de) {
+				t.Fatalf("error %T %v isn't *Error", err, err)
+			}
+			return
+		}
+		if len(r.Sections) != 2 {
+			t.Fatalf("%d sections", len(r.Sections))
+		}
+	})
+}

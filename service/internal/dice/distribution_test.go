@@ -17,7 +17,7 @@ const (
 
 func checkP(t *testing.T, name string, p float64) {
 	t.Helper()
-	if p < pFloor {
+	if !(p >= pFloor) { // NaN fails too
 		t.Errorf("%s: p = %.3g < %g", name, p, pFloor)
 	}
 }

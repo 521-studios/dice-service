@@ -23,7 +23,8 @@ func TestParseValid(t *testing.T) {
 		{"3d6e", "3d6e6"},  // bare e: explode on max
 		{"3d6e1", "3d6e6"}, // e1 too, as DiceBag
 		{"3d6e0", "3d6"},   // 0 turns an option off
-		{"1d1e", "1d1e1"},
+		{"1d6 r1 e3", "1d6e3r1"},
+		{"4d6 d1 k2", "4d6d1k2"},
 		{"4d6 d1", "4d6d1"},
 		{"4d6d1", "4d6d1"},
 		{"4d6 dh1", "4d6dh1"},
@@ -85,7 +86,11 @@ func TestParseErrors(t *testing.T) {
 		{"1d20 d1", 5, "drops all 1 dice"},
 		{"3d6 k4", 4, "keeps 4 dice but only 3"},
 		{"4d6 d1 k4", 7, "keeps 4 dice but only 3"},
-		{"4d6 k1 kl1", 7, "can't keep both"},
+		{"4d6d1k3", 5, "drops 1 and keeps 3 of 4 dice"}, // DiceBag: drop+keep >= count
+		{"4d6 dh2 kl2", 8, "drops 2 and keeps 2 of 4"},
+		{"1d1e", 3, "every face of this d1 explodes"},
+		{"1d6 e2 r1", 4, "every face of this d6 explodes"},
+		{"1d6 r1 e2", 7, "every face of this d6 explodes"}, {"4d6 k1 kl1", 7, "can't keep both"},
 		{"(label 1d6", 0, "no closing )"},
 		{"(a(b)) 1d6", 2, `'(' isn't allowed`},
 		{"(a,b) 1d6", 2, `',' isn't allowed`},
@@ -93,7 +98,9 @@ func TestParseErrors(t *testing.T) {
 		{"(  ) 1d6", 0, "label is empty"},
 		{"(label)", 7, "found the end"},
 		{"(Épée) 1d6 ?", 11, "expected + - * or /"}, // rune offset, not byte
-		{"1d6 + -2", 6, `found "-2"`},               // no unary minus
+		{"1d6 + -2", 6, `found "-2"`},
+		{"(a\xffb) 1d6", 0, "isn't valid UTF-8"},
+		{"1d6 + Épée-strike-x", 6, `found "Épée-str…"`}, // quote cut on a rune boundary               // no unary minus
 		{strings.Repeat("1+", 128) + "1", MaxLength, "longer than 256"},
 	} {
 		_, err := Parse(tc.in)

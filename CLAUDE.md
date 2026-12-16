@@ -10,12 +10,22 @@ service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and 
 
 ## Notation (`internal/dice/parse.go` has the grammar)
 A DiceBag port with today's semantics: options `e d k r t`, left-to-right `+ - * /` with floor division (Ruby's), 3-digit caps, repeated option = last wins, option value 0 = off.
-Fixes over DiceBag. Each is a 400 with the character position, where DiceBag silently reset the value:
+Fixes over DiceBag. Each is a 400 with the character position, where DiceBag silently reset the value or looped:
 - A leading constant (`5+1d4`) is allowed, and `kl`/`dh` are added.
-- These are 400s: drops that remove every die, keeping more dice than are left, `k` together with `kl`, `rN` with N ≥ sides, `tN` or `eN` with N > sides, `0d6`, `d0`, division by zero, and any value past ±10¹⁵.
-- Explosions are capped at 1000 extra dice per term (`1d1e` ends instead of looping).
+- These are 400s:
+  - DiceBag's drop/keep conflict (drops + keep ≥ count, both set); drops that remove every die; keeping more than are left; `k` with `kl`
+  - `rN` with N ≥ sides; `tN` or `eN` with N > sides; an explode that every face triggers (`1d1e`, `1d6e2r1`)
+  - more than 1000 explosions in a term (never a truncated total)
+  - `0d6`, `d0`, division by zero, any value past ±10¹⁵.
 
-Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`, `sign`, `critical`/`fumble`), so its frontend renders them unchanged. A section's `formula` is `NdM`, without options, as today.
+Structured formulas (lets-roll's shape in and out):
+- A section that's only a signed integer, of any length, skips the parser (lets-roll's `is_i?`; the browser sends `-5`).
+- `variables` label later sections, as lets-roll's `_handle_variable_label` does.
+- Advantage applies to any formula with a `1d20` term (`d20+5` and `1d20e` included; lets-roll's regex missed those).
+- Crit/fumble read the natural face (the tally's highest), not the section value, so `1d20t10` and `1d20e` aren't mis-marked. Ranges need 0 ≤ fumble < crit ≤ 21.
+- A physical face that a reroll option would throw away is a 400. We can't reroll a real die, and swapping in an RNG face would mislabel the roll.
+
+Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`, `sign`, `critical`/`fumble`), so its frontend renders them unchanged. A section's `formula` is `NdM` without options, as today.
 
 ## Randomness
 - `Source.Roll(sides)` is the only thing that produces numbers.

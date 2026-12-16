@@ -106,14 +106,30 @@ func TestOptions(t *testing.T) {
 	}
 }
 
-func TestExplodeIsBounded(t *testing.T) {
-	r := mustRoll(t, "1d1e", Seeded(1)) // every face explodes
-	if n := len(r.Sections[0].Tally); n != 1+MaxExplosions {
-		t.Fatalf("tally %d, want %d", n, 1+MaxExplosions)
+func TestExplodeLimit(t *testing.T) {
+	// e2 on 999d6 explodes ~5000 times: a 400, never a truncated total.
+	e, err := Parse("1 + 999d6e2")
+	if err != nil {
+		t.Fatal(err)
 	}
-	r = mustRoll(t, "3d1e", Seeded(1)) // the budget is per term, not per die
-	if n := len(r.Sections[0].Tally); n != 3+MaxExplosions {
-		t.Fatalf("tally %d, want %d", n, 3+MaxExplosions)
+	_, err = e.Roll(Seeded(1))
+	var de *Error
+	if !errors.As(err, &de) || de.Pos != 4 || !strings.Contains(de.Msg, "more than 1000 explosions") {
+		t.Fatalf("err %v", err)
+	}
+	// Exactly MaxExplosions is fine: a 1d2e chain of 1000 twos, then a 1.
+	faces := make([]int, MaxExplosions+1)
+	for i := range MaxExplosions {
+		faces[i] = 2
+	}
+	faces[MaxExplosions] = 1
+	r := mustRoll(t, "1d2e", &Scripted{Faces: faces})
+	if n := len(r.Sections[0].Tally); n != 1+MaxExplosions || r.Total != 2*MaxExplosions+1 {
+		t.Fatalf("tally %d total %d", n, r.Total)
+	}
+	faces = append([]int{2}, faces...) // one more 2: past the limit
+	if _, err := e.Roll(&Scripted{Faces: faces}); err == nil {
+		t.Fatal("1001 explosions accepted")
 	}
 }
 

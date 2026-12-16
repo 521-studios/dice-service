@@ -49,3 +49,61 @@ func TestRunsAndAutocorrelation(t *testing.T) {
 		t.Errorf("alternating autocorrelation p = %g", p[0])
 	}
 }
+
+// A deterministic, mildly non-random d6 stream; reference values from
+// numpy/scipy (kstwobign.sf, norm.sf, chisquare) on the same sequence.
+func refFaces() []int {
+	f := make([]int, 1000)
+	for i := range f {
+		f[i] = ((i*7+i*i*3)/5)%6 + 1
+	}
+	return f
+}
+
+func TestReferenceSequence(t *testing.T) {
+	f := refFaces()
+	counts := make([]int, 6)
+	for _, x := range f {
+		counts[x-1]++
+	}
+	d, p := KS(counts)
+	near(t, "KS D", d, 0.033, 1e-12)
+	near(t, "KS p", p, 0.226206, 1e-5)
+	z, p := Runs(f, 6)
+	near(t, "runs z", z, 2.172161, 1e-5)
+	near(t, "runs p", p, 0.0298435, 1e-6)
+	r, ps := Autocorrelation(f, 5)
+	near(t, "r1", r[0], -0.168467, 1e-5)
+	near(t, "r2", r[1], -0.236958, 1e-5)
+	near(t, "r5", r[4], -0.373453, 1e-5)
+	near(t, "p1", ps[0], 9.963787e-08, 1e-12)
+	z, p = BinomialZ(3100, 10000, 0.3)
+	near(t, "binom z", z, 2.182179, 1e-5)
+	near(t, "binom p", p, 0.0290963, 1e-6)
+	stat, p := ChiSquaredExpected([]int{12, 18, 33, 37}, []float64{0.1, 0.2, 0.3, 0.4})
+	near(t, "chi2 expected stat", stat, 1.125, 1e-12)
+	near(t, "chi2 expected p", p, 0.771043, 1e-5)
+}
+
+// Undefined statistics fail closed (p = 0), so a stuck or empty source can't
+// pass a p < alpha check by producing NaN.
+func TestFailClosed(t *testing.T) {
+	stuck := []int{4, 4, 4, 4, 4, 4, 4, 4}
+	checks := map[string]float64{}
+	_, checks["chi-squared, no data"] = ChiSquared([]int{0, 0, 0})
+	_, checks["KS, no data"] = KS([]int{0, 0, 0})
+	_, checks["runs, stuck high"] = Runs(stuck, 6)
+	_, checks["runs, empty"] = Runs(nil, 6)
+	_, ps := Autocorrelation(stuck, 1)
+	checks["autocorrelation, stuck"] = ps[0]
+	_, checks["binomial, q=0"] = BinomialZ(1, 10, 0)
+	for name, p := range checks {
+		if p != 0 {
+			t.Errorf("%s: p = %v, want 0", name, p)
+		}
+	}
+	// A d1 really is fair: one face, no degrees of freedom.
+	if _, p := ChiSquared([]int{50}); p != 1 {
+		t.Errorf("d1 chi-squared p = %v", p)
+	}
+}

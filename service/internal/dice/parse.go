@@ -225,7 +225,7 @@ func (p *parser) term(op byte) (Term, error) {
 }
 
 func (p *parser) options(d *Dice) error {
-	lastDropKeep := -1
+	lastDropKeep, explodeAt := -1, -1
 	for {
 		save := p.i
 		p.skipSpace()
@@ -253,7 +253,7 @@ func (p *parser) options(d *Dice) error {
 			dst = &d.Target
 		default:
 			p.i = save
-			return p.checkDropKeep(d, lastDropKeep)
+			return p.check(d, explodeAt, lastDropKeep)
 		}
 		p.i++
 		n, ok, err := p.number()
@@ -274,6 +274,7 @@ func (p *parser) options(d *Dice) error {
 			if n > d.Sides {
 				return p.errAt(at, fmt.Sprintf("e%d can never explode a d%d", n, d.Sides))
 			}
+			explodeAt = at
 		case "r":
 			if n >= d.Sides {
 				return p.errAt(at, fmt.Sprintf("r%d would reroll every face of a d%d", n, d.Sides))
@@ -289,20 +290,28 @@ func (p *parser) options(d *Dice) error {
 	}
 }
 
-// checkDropKeep turns DiceBag's silent "both reset to 0" into a 400.
-func (p *parser) checkDropKeep(d *Dice, at int) error {
-	if at < 0 {
+// check validates options against each other once they're all read. Where
+// DiceBag silently reset a conflict to 0, this is a 400.
+func (p *parser) check(d *Dice, explodeAt, dropKeepAt int) error {
+	if d.Explode > 0 && d.Explode <= d.Reroll+1 {
+		return p.errAt(explodeAt, fmt.Sprintf("every face of this d%d explodes, so it never stops", d.Sides))
+	}
+	if dropKeepAt < 0 {
 		return nil
 	}
 	if d.Keep > 0 && d.KeepLow > 0 {
-		return p.errAt(at, "can't keep both highest (k) and lowest (kl)")
+		return p.errAt(dropKeepAt, "can't keep both highest (k) and lowest (kl)")
 	}
-	left := d.Count - d.Drop - d.DropHigh
-	if left <= 0 {
-		return p.errAt(at, fmt.Sprintf("drops all %d dice", d.Count))
+	drops := d.Drop + d.DropHigh
+	if drops >= d.Count {
+		return p.errAt(dropKeepAt, fmt.Sprintf("drops all %d dice", d.Count))
 	}
-	if keep := max(d.Keep, d.KeepLow); keep > left {
-		return p.errAt(at, fmt.Sprintf("keeps %d dice but only %d are left", keep, left))
+	keep := max(d.Keep, d.KeepLow)
+	if keep > d.Count-drops {
+		return p.errAt(dropKeepAt, fmt.Sprintf("keeps %d dice but only %d are left", keep, d.Count-drops))
+	}
+	if keep > 0 && drops > 0 && drops+keep >= d.Count { // DiceBag's conflict rule
+		return p.errAt(dropKeepAt, fmt.Sprintf("drops %d and keeps %d of %d dice; use one or the other", drops, keep, d.Count))
 	}
 	return nil
 }

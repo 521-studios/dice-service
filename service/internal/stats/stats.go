@@ -1,6 +1,10 @@
 // Package stats holds the randomness tests the distribution battery runs in
 // CI and the daily fairness job (.5) runs on live data. Every function returns
 // a p-value: the chance a fair die gives a result at least this extreme.
+//
+// They fail closed: when a test is undefined (no data, or data so degenerate
+// the statistic is 0/0, like a source stuck on one face) p is 0, never NaN,
+// because NaN < alpha is false and would pass a broken source.
 package stats
 
 import (
@@ -20,6 +24,9 @@ func ChiSquared(counts []int) (stat, p float64) {
 // ChiSquaredExpected tests counts against expected probabilities (which sum
 // to 1), e.g. the max of 2d20 for advantage.
 func ChiSquaredExpected(counts []int, probs []float64) (stat, p float64) {
+	if len(probs) != len(counts) {
+		panic("stats: counts and probs differ in length")
+	}
 	n := 0
 	for _, c := range counts {
 		n += c
@@ -29,7 +36,7 @@ func ChiSquaredExpected(counts []int, probs []float64) (stat, p float64) {
 		d := float64(c) - exp
 		stat += d * d / exp
 	}
-	return stat, gammaQ(float64(len(counts)-1)/2, stat/2)
+	return stat, failClosed(gammaQ(float64(len(counts)-1)/2, stat/2))
 }
 
 // KS is the Kolmogorov–Smirnov test of the empirical CDF against a uniform
@@ -46,7 +53,7 @@ func KS(counts []int) (d, p float64) {
 		diff := math.Abs(float64(cum)/float64(n) - float64(i+1)/float64(len(counts)))
 		d = max(d, diff)
 	}
-	return d, kolmogorovQ(math.Sqrt(float64(n)) * d)
+	return d, failClosed(kolmogorovQ(math.Sqrt(float64(n)) * d))
 }
 
 // Runs is the Wald–Wolfowitz runs test on a sequence of faces, split above
@@ -76,7 +83,7 @@ func Runs(faces []int, sides int) (z, p float64) {
 	mean := 2*n1*n2/n + 1
 	variance := 2 * n1 * n2 * (2*n1*n2 - n) / (n * n * (n - 1))
 	z = (runs - mean) / math.Sqrt(variance)
-	return z, math.Erfc(math.Abs(z) / math.Sqrt2)
+	return z, failClosed(math.Erfc(math.Abs(z) / math.Sqrt2))
 }
 
 // Autocorrelation returns, for each lag 1..maxLag, the sample
@@ -101,7 +108,7 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 		}
 		rk := num / denom
 		r = append(r, rk)
-		p = append(p, math.Erfc(math.Abs(rk)*math.Sqrt(float64(n))/math.Sqrt2))
+		p = append(p, failClosed(math.Erfc(math.Abs(rk)*math.Sqrt(float64(n))/math.Sqrt2)))
 	}
 	return r, p
 }
@@ -111,7 +118,14 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 func BinomialZ(k, n int, q float64) (z, p float64) {
 	mean := float64(n) * q
 	z = (float64(k) - mean) / math.Sqrt(mean*(1-q))
-	return z, math.Erfc(math.Abs(z) / math.Sqrt2)
+	return z, failClosed(math.Erfc(math.Abs(z) / math.Sqrt2))
+}
+
+func failClosed(p float64) float64 {
+	if math.IsNaN(p) {
+		return 0
+	}
+	return p
 }
 
 // gammaQ is the regularized upper incomplete gamma Q(a, x) (Numerical

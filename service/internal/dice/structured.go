@@ -1,6 +1,11 @@
 package dice
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 // MaxFormulas bounds the sections in one structured roll.
 const MaxFormulas = 20
@@ -14,11 +19,13 @@ type Structured struct {
 
 // Formula is one section. An empty Formula is a label/note-only section.
 type Formula struct {
-	Formula       string `json:"formula,omitempty"`
-	Label         string `json:"label,omitempty"`
-	Note          string `json:"note,omitempty"`
-	CriticalRange *int   `json:"critical_range,omitempty"` // default 20
-	FumbleRange   *int   `json:"fumble_range,omitempty"`   // default 1
+	Formula       string   `json:"formula,omitempty"`
+	Label         string   `json:"label,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	CriticalRange *int     `json:"critical_range,omitempty"` // default 20
+	FumbleRange   *int     `json:"fumble_range,omitempty"`   // default 1
+	UniqueID      *int     `json:"unique_id,omitempty"`
+	Variables     []string `json:"variables,omitempty"`
 }
 
 // Physical is a face read from a real die (a Pixel). It replaces the first
@@ -64,6 +71,48 @@ func rollMode(m string) (int, string, error) {
 	return 0, "", &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("unknown roll_mode %q", m)}
 }
 
+// integerFormula is lets-roll's is_i?: a section that's only a signed
+// integer, of any length (the browser sends "-5" for variables that sum
+// negative), skips the dice parser.
+var integerFormula = regexp.MustCompile(`^[-+]?[0-9]+$`)
+
+// section is one formula, validated and parsed, ready to roll.
+type section struct {
+	f            Formula
+	expr         *Expr // nil for an integer or empty section
+	integer      int
+	crit, fumble int
+}
+
+func prepare(f Formula) (section, error) {
+	s := section{f: f, crit: 20, fumble: 1}
+	if f.CriticalRange != nil {
+		s.crit = *f.CriticalRange
+	}
+	if f.FumbleRange != nil {
+		s.fumble = *f.FumbleRange
+	}
+	if s.fumble < 0 || s.fumble >= s.crit || s.crit > 21 {
+		return s, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("need 0 ≤ fumble_range (%d) < critical_range (%d) ≤ 21", s.fumble, s.crit)}
+	}
+	switch {
+	case f.Formula == "":
+	case integerFormula.MatchString(f.Formula):
+		n, err := strconv.Atoi(f.Formula)
+		if err != nil || n > MaxTotal || n < -MaxTotal {
+			return s, &Error{Formula: -1, Pos: 0, Msg: "number is too large"}
+		}
+		s.integer = n
+	default:
+		e, err := Parse(f.Formula)
+		if err != nil {
+			return s, err
+		}
+		s.expr = e
+	}
+	return s, nil
+}
+
 // RollStructured rolls every formula. Advantage/disadvantage applies to
 // formulas with a 1d20 term: the whole formula is rolled twice and the
 // result with the better (worse) first 1d20 is kept. Crit and fumble ranges
@@ -76,20 +125,23 @@ func RollStructured(s Structured, physical []Physical, src Source) (StructuredRe
 	if len(s.Formulas) == 0 || len(s.Formulas) > MaxFormulas {
 		return StructuredResult{}, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("need 1 to %d formulas", MaxFormulas)}
 	}
-	ps, err := newPhysicalSource(physical, src)
+	sections := make([]section, len(s.Formulas))
+	for i, f := range s.Formulas {
+		if sections[i], err = prepare(f); err != nil {
+			err.(*Error).Formula = i
+			return StructuredResult{}, err
+		}
+	}
+	ps, err := newPhysicalSource(physical, sections, src)
 	if err != nil {
 		return StructuredResult{}, err
 	}
 	var out StructuredResult
-	for i, f := range s.Formulas {
-		sr := SectionResult{Label: f.Label, Formula: f.Formula, Note: f.Note}
-		if f.Formula != "" {
-			if err := rollSection(&sr, f, mode, modeName, ps); err != nil {
-				if e, ok := err.(*Error); ok {
-					e.Formula = i
-				}
-				return StructuredResult{}, err
-			}
+	for i, sec := range sections {
+		sr, err := sec.roll(mode, modeName, ps)
+		if err != nil {
+			err.(*Error).Formula = i
+			return StructuredResult{}, err
 		}
 		out.Total += sr.Total
 		out.Sections = append(out.Sections, sr)
@@ -103,33 +155,36 @@ func RollStructured(s Structured, physical []Physical, src Source) (StructuredRe
 	return out, nil
 }
 
-func rollSection(sr *SectionResult, f Formula, mode int, modeName string, src Source) error {
-	e, err := Parse(f.Formula)
+func (s section) roll(mode int, modeName string, src Source) (SectionResult, error) {
+	sr := SectionResult{Label: s.f.Label, Formula: s.f.Formula, Note: s.f.Note}
+	// lets-roll's _handle_variable_label: the first section is usually
+	// unnamed, so only later ones take their variables as a label.
+	if sr.Label == "" && len(s.f.Variables) > 0 && (s.f.UniqueID == nil || *s.f.UniqueID != 0) {
+		sr.Label = strings.Join(s.f.Variables, ", ")
+	}
+	switch {
+	case s.f.Formula == "":
+		return sr, nil
+	case s.expr == nil:
+		sr.Total = s.integer
+		sr.Result = []Section{{Formula: s.f.Formula, Value: s.integer}}
+		return sr, nil
+	}
+	r1, err := s.expr.Roll(src)
 	if err != nil {
-		return err
+		return sr, err
 	}
-	crit, fumble := 20, 1
-	if f.CriticalRange != nil {
-		crit = *f.CriticalRange
-	}
-	if f.FumbleRange != nil {
-		fumble = *f.FumbleRange
-	}
-	r1, err := e.Roll(src)
-	if err != nil {
-		return err
-	}
-	MarkExtremes(r1.Sections, crit, fumble)
-	if mode == 0 || !e.hasD20() {
+	MarkExtremes(r1.Sections, s.crit, s.fumble)
+	if mode == 0 || !s.expr.hasD20() {
 		sr.Total, sr.Result = r1.Total, r1.Sections
 		sr.Critical, sr.Fumble = extremes(r1.Sections)
-		return nil
+		return sr, nil
 	}
-	r2, err := e.Roll(src)
+	r2, err := s.expr.Roll(src)
 	if err != nil {
-		return err
+		return sr, err
 	}
-	MarkExtremes(r2.Sections, crit, fumble)
+	MarkExtremes(r2.Sections, s.crit, s.fumble)
 	a, b := firstD20(r1.Sections), firstD20(r2.Sections)
 	kept, discarded := r1, r2
 	if (mode > 0 && a < b) || (mode < 0 && a > b) {
@@ -139,7 +194,7 @@ func rollSection(sr *SectionResult, f Formula, mode int, modeName string, src So
 	sr.Discarded, sr.DiscardedTotal = discarded.Sections, &discarded.Total
 	sr.RollMode = modeName
 	sr.Critical, sr.Fumble = extremes(kept.Sections)
-	return nil
+	return sr, nil
 }
 
 func (e *Expr) hasD20() bool {
@@ -160,17 +215,19 @@ func firstD20(ss []Section) int {
 	return 0
 }
 
-// MarkExtremes flags 1d20 sections whose value is <= fumble or >= crit, as
-// lets-roll does (fumble wins when both match).
+// MarkExtremes flags 1d20 sections whose natural face (the highest in the
+// tally, so the first of an explosion chain) is <= fumble or >= crit. It
+// reads the face, not the section's value, so 1d20t10 or 1d20e can't be
+// marked by a success count or an exploded total.
 func MarkExtremes(ss []Section, crit, fumble int) {
 	for i := range ss {
 		if ss[i].Formula != "1d20" {
 			continue
 		}
-		switch v := ss[i].Value; {
-		case v <= fumble:
+		switch f := ss[i].Tally[0]; {
+		case f <= fumble:
 			ss[i].Fumble = true
-		case v >= crit:
+		case f >= crit:
 			ss[i].Critical = true
 		}
 	}
@@ -190,13 +247,26 @@ type physicalSource struct {
 	used  []bool
 }
 
-func newPhysicalSource(faces []Physical, inner Source) (*physicalSource, error) {
+// newPhysicalSource validates the faces. A face that a reroll option would
+// throw away is a 400: we can't reroll someone's real die for them, and
+// silently swapping in an RNG face would mislabel the roll.
+func newPhysicalSource(faces []Physical, sections []section, inner Source) (*physicalSource, error) {
 	for i, p := range faces {
 		if p.Die < 1 || p.Die > MaxNumber {
 			return nil, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("physical[%d]: d%d isn't a die size", i, p.Die)}
 		}
 		if p.Face < 1 || p.Face > p.Die {
 			return nil, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("physical[%d]: a d%d can't show %d", i, p.Die, p.Face)}
+		}
+		for _, s := range sections {
+			if s.expr == nil {
+				continue
+			}
+			for _, t := range s.expr.Terms {
+				if t.Dice != nil && t.Dice.Sides == p.Die && p.Face <= t.Dice.Reroll {
+					return nil, &Error{Formula: -1, Pos: -1, Msg: fmt.Sprintf("physical[%d]: r%d would reroll this %d; roll the die again and send the new face", i, t.Dice.Reroll, p.Face)}
+				}
+			}
 		}
 	}
 	return &physicalSource{inner: inner, faces: faces, used: make([]bool, len(faces))}, nil

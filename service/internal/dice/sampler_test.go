@@ -38,6 +38,33 @@ func TestSamplerExact(t *testing.T) {
 	}
 }
 
+// TestSamplerRollIsExact runs the production path, Sampler.Roll, over every
+// 16-bit word in turn: each face must come out exactly limit/sides times. It
+// catches a Roll that drifts from faceFromWord (say, a 15-bit word).
+func TestSamplerRollIsExact(t *testing.T) {
+	stream := make([]byte, 2*wordSpace)
+	for w := range wordSpace {
+		stream[2*w], stream[2*w+1] = byte(w>>8), byte(w)
+	}
+	for _, sides := range []int{1, 2, 3, 6, 7, 20, 100, 997, 999} {
+		r := bytes.NewReader(stream)
+		s := Sampler{R: r}
+		limit := wordSpace - wordSpace%sides
+		counts := make([]int, sides+1)
+		for range limit {
+			counts[s.Roll(sides)]++
+		}
+		for f := 1; f <= sides; f++ {
+			if counts[f] != limit/sides {
+				t.Fatalf("d%d: face %d came out %d times, want %d", sides, f, counts[f], limit/sides)
+			}
+		}
+		if r.Len() != 2*(wordSpace%sides) { // only the rejected top words are left
+			t.Fatalf("d%d: %d bytes left, want %d", sides, r.Len(), 2*(wordSpace%sides))
+		}
+	}
+}
+
 func TestSamplerRejectsThenAccepts(t *testing.T) {
 	// d6: words >= 65532 are rejected. 0xFFFF is rejected, then 7 → face 2.
 	s := Sampler{R: bytes.NewReader([]byte{0xFF, 0xFF, 0x00, 0x07})}

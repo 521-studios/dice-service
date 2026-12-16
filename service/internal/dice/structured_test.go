@@ -49,6 +49,55 @@ func TestAdvantageTieKeepsFirst(t *testing.T) {
 	}
 }
 
+func TestDisadvantageTieKeepsFirst(t *testing.T) {
+	r := rollS(t, Structured{RollMode: "disadvantage", Formulas: []Formula{{Formula: "1d20+1d6"}}}, nil, 10, 1, 10, 6)
+	if r.Sections[0].Total != 11 {
+		t.Errorf("got %+v", r.Sections[0])
+	}
+}
+
+func TestIntegerSections(t *testing.T) {
+	// lets-roll's is_i?: signed, any length (the browser sends "-5").
+	r := rollS(t, Structured{RollMode: "advantage", Formulas: []Formula{
+		{Formula: "-2"}, {Formula: "1500"}, {Formula: "+7"}, {Formula: "5"},
+	}}, nil)
+	if r.Total != 1510 || r.Sections[0].Total != -2 || r.Sections[1].Total != 1500 || r.Sections[2].Total != 7 {
+		t.Fatalf("%+v", r)
+	}
+	if s := r.Sections[1]; s.RollMode != "" || len(s.Result) != 1 || s.Result[0].Value != 1500 || s.Result[0].Formula != "1500" {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestVariablesLabel(t *testing.T) {
+	r := rollS(t, Structured{Formulas: []Formula{
+		{Formula: "1d20", UniqueID: ip(0), Variables: []string{"dex"}}, // first section stays unnamed
+		{Formula: "3", UniqueID: ip(1), Variables: []string{"str", "rage"}},
+		{Formula: "4", UniqueID: ip(2), Label: "Mine", Variables: []string{"x"}},
+		{Formula: "5", Variables: []string{"no id"}},
+	}}, nil, 11)
+	got := []string{r.Sections[0].Label, r.Sections[1].Label, r.Sections[2].Label, r.Sections[3].Label}
+	want := []string{"", "str, rage", "Mine", "no id"}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Errorf("section %d label %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestTotalAcrossFormulasIsCapped(t *testing.T) {
+	big := Formula{Formula: "999*999*999*999*999"} // ~9.95e14, under the cap alone
+	fs := make([]Formula, 20)
+	for i := range fs {
+		fs[i] = big
+	}
+	_, err := RollStructured(Structured{Formulas: fs}, nil, Seeded(1))
+	var de *Error
+	if !errors.As(err, &de) || de.Formula != -1 || !strings.Contains(de.Msg, "too large") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestAdvantageOnlyOnD20Sections(t *testing.T) {
 	r := rollS(t, Structured{RollMode: "advantage", Formulas: []Formula{
 		{Formula: "1d20+5", Label: "Attack"},
@@ -90,6 +139,11 @@ func TestCritAndFumble(t *testing.T) {
 		{Formula{Formula: "1d20+5", CriticalRange: ip(19)}, 19, true, false},
 		{Formula{Formula: "1d20", FumbleRange: ip(2)}, 2, false, true},
 		{Formula{Formula: "1d20", FumbleRange: ip(0)}, 1, false, false},
+		{Formula{Formula: "1d20", CriticalRange: ip(21)}, 20, false, false},
+		// the natural face decides, not the section's value
+		{Formula{Formula: "1d20t10"}, 15, false, false}, // value 1 (a success count)
+		{Formula{Formula: "1d20t10"}, 20, true, false},
+		{Formula{Formula: "1d20r1"}, 2, false, false},
 		{Formula{Formula: "2d20"}, 20, false, false},    // only 1d20 terms
 		{Formula{Formula: "1d6+1d20"}, 20, true, false}, // a 1d20 term anywhere
 	} {
@@ -99,6 +153,17 @@ func TestCritAndFumble(t *testing.T) {
 		if s.Critical != tc.crit || s.Fumble != tc.fumble {
 			t.Errorf("%s face %d: crit %v fumble %v", tc.f.Formula, tc.face, s.Critical, s.Fumble)
 		}
+	}
+}
+
+func TestCritOnExplodedD20UsesTheNaturalFace(t *testing.T) {
+	r := rollS(t, Structured{Formulas: []Formula{{Formula: "1d20e"}}}, nil, 20, 3)
+	if s := r.Sections[0]; !s.Critical || s.Total != 23 {
+		t.Errorf("%+v", s)
+	}
+	r = rollS(t, Structured{Formulas: []Formula{{Formula: "1d20e19"}}}, nil, 19, 1)
+	if s := r.Sections[0]; s.Critical || s.Fumble { // natural 19, not a crit
+		t.Errorf("%+v", s)
 	}
 }
 
@@ -142,6 +207,13 @@ func TestPhysicalWithAdvantageIsOneOfTheTwoRolls(t *testing.T) {
 	}
 }
 
+func TestPhysicalAboveRerollIsKept(t *testing.T) {
+	r := rollS(t, Structured{Formulas: []Formula{{Formula: "1d20r5"}}}, []Physical{{Die: 20, Face: 6}})
+	if r.Total != 6 {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestPhysicalCritUsesFormulaRanges(t *testing.T) {
 	r := rollS(t, Structured{Formulas: []Formula{{Formula: "1d20", CriticalRange: ip(18)}}},
 		[]Physical{{Die: 20, Face: 18}})
@@ -168,6 +240,13 @@ func TestStructuredErrors(t *testing.T) {
 		{"bad die", Structured{Formulas: ok}, []Physical{{Die: 0, Face: 1}}, -1, "isn't a die size"},
 		{"unused", Structured{Formulas: ok}, []Physical{{Die: 20, Face: 3}, {Die: 8, Face: 3}}, -1, "physical[1]: no d8"},
 		{"second d20 unused", Structured{Formulas: ok}, []Physical{{Die: 20, Face: 3}, {Die: 20, Face: 4}}, -1, "physical[1]: no d20"},
+		{"rerolled physical", Structured{Formulas: []Formula{{Formula: "1d20r5"}}}, []Physical{{Die: 20, Face: 3}}, -1, "physical[0]: r5 would reroll this 3"},
+		{"rerolled physical, other section", Structured{Formulas: []Formula{{Formula: "1d20"}, {Formula: "1d20r5"}}}, []Physical{{Die: 20, Face: 5}}, -1, "r5 would reroll this 5"},
+		{"crit range too high", Structured{Formulas: []Formula{{Formula: "1d20", CriticalRange: ip(22)}}}, nil, 0, "critical_range (22)"},
+		{"fumble >= crit", Structured{Formulas: []Formula{{Formula: "1d20", FumbleRange: ip(25)}}}, nil, 0, "fumble_range (25)"},
+		{"fumble negative", Structured{Formulas: []Formula{{Formula: "1d6"}, {Formula: "1d20", FumbleRange: ip(-1)}}}, nil, 1, "fumble_range (-1)"},
+		{"huge integer", Structured{Formulas: []Formula{{Formula: "99999999999999999999"}}}, nil, 0, "too large"},
+		{"explosions in section", Structured{Formulas: []Formula{{Formula: "5"}, {Formula: "999d6e2"}}}, nil, 1, "explosions"},
 	} {
 		_, err := RollStructured(tc.s, tc.phys, Seeded(1))
 		var de *Error
