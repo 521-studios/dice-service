@@ -6,6 +6,9 @@ The 521 dice roller as a service: anyone rolls, every app calls it, and fairness
 ```
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
 service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and the daily fairness job)
+.reviewers/              review-loop roster (Go set from party-treasure-api, plus dice-correctness-reviewer)
+.githooks/pre-commit     gofmt gate (`git config core.hooksPath .githooks`)
+.github/workflows/       ci.yml (gofmt, vet, test, race, fuzz)
 ```
 
 ## Notation (`internal/dice/parse.go` has the grammar)
@@ -35,3 +38,8 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 
 ## Tests
 `cd service && go test ./...` runs everything in about 3 s, including the 10⁶-roll seeded battery; `-short` skips the battery. Fuzz with `go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s`. ares is shared: keep fuzz runs short.
+
+## Conventions
+- `gofmt` clean (CI + pre-commit gate); `go vet` clean; tests via `go test`.
+- All work via PR; staging deploys on merge.
+- IaC CLI is `tofu` (OpenTofu, same as CI); `terraform` isn't installed on ares. Run `tofu fmt`/`validate`/`plan` in `terraform/`.
