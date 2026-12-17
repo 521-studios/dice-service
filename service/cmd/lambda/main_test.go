@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 )
@@ -45,5 +46,15 @@ func TestRoute(t *testing.T) {
 				t.Fatalf("api %v refill %q", api, refill)
 			}
 		})
+	}
+}
+
+func TestFairnessDate(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 30, 0, 0, time.FixedZone("x", -8*3600)) // 08:30 UTC
+	if got := fairnessDate("", now); got != "2026-12-16" {
+		t.Errorf("default date %s, want yesterday UTC", got)
+	}
+	if got := fairnessDate("2026-01-02", now); got != "2026-01-02" {
+		t.Errorf("asked date %s", got)
 	}
 }

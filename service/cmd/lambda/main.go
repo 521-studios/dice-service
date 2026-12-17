@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
@@ -33,13 +34,17 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	secretID := os.Getenv("ORIGIN_VERIFY_SECRET_ID")
-	if secretID == "" {
-		log.Fatal("startup: ORIGIN_VERIFY_SECRET_ID is required")
-	}
 	awsCfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		log.Fatalf("startup: aws config: %v", err)
+	}
+	if os.Getenv("JOB") == "fairness" {
+		startFairness(awsCfg)
+		return
+	}
+	secretID := os.Getenv("ORIGIN_VERIFY_SECRET_ID")
+	if secretID == "" {
+		log.Fatal("startup: ORIGIN_VERIFY_SECRET_ID is required")
 	}
 	// Accept the current value and, during a rotation, the previous one, so
 	// CloudFront can switch over without 403s.
@@ -131,4 +136,27 @@ func route(api func(context.Context, events.APIGatewayV2HTTPRequest) (events.API
 		}
 		return nil, nil
 	}
+}
+
+// startFairness runs the daily fairness job (its own function, for the
+// longer timeout). The schedule tests yesterday (UTC); {"date":"yyyy-mm-dd"}
+// in the event reruns a given day.
+func startFairness(awsCfg aws.Config) {
+	table, bucket := os.Getenv("TABLE"), os.Getenv("FAIRNESS_BUCKET")
+	if table == "" || bucket == "" {
+		log.Fatal("startup: TABLE and FAIRNESS_BUCKET are required")
+	}
+	j := &fairness.Job{DB: dynamodb.NewFromConfig(awsCfg), Table: table, S3: s3.NewFromConfig(awsCfg), Bucket: bucket}
+	lambda.Start(func(ctx context.Context, ev struct {
+		Date string `json:"date"`
+	}) error {
+		return j.Run(ctx, fairnessDate(ev.Date, time.Now()))
+	})
+}
+
+func fairnessDate(asked string, now time.Time) string {
+	if asked != "" {
+		return asked
+	}
+	return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
 }

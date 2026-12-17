@@ -98,8 +98,8 @@ func TestFailClosed(t *testing.T) {
 	checks["autocorrelation, stuck"] = ps[0]
 	_, checks["chi-squared, nil"] = ChiSquared(nil)
 	_, checks["KS, nil"] = KS(nil)
-	_, ps = Autocorrelation([]int{3, 4, 2}, 2)
-	checks["autocorrelation, lag 2 of 3"] = ps[1]
+	_, ps = Autocorrelation([]int{3, 4, 2}, 3)
+	checks["autocorrelation, lag 3 of 3"] = ps[2]
 	_, checks["binomial, q=0"] = BinomialZ(1, 10, 0)
 	for name, p := range checks {
 		if p != 0 {
@@ -119,4 +119,70 @@ func TestChiSquaredExpectedLengthMismatchPanics(t *testing.T) {
 		}
 	}()
 	ChiSquaredExpected([]int{1, 2, 3}, []float64{0.5, 0.5})
+}
+
+func TestGTest(t *testing.T) {
+	stat, p := GTest([]int{10, 20})
+	want := 2 * (10*math.Log(10.0/15) + 20*math.Log(20.0/15))
+	near(t, "G", stat, want, 1e-12)
+	near(t, "G p", p, math.Erfc(math.Sqrt(want/2)), 1e-9) // χ²(1)
+	if _, p := GTest([]int{5, 0, 0}); p > 1e-2 {
+		t.Errorf("stuck die G p = %g", p)
+	}
+	if stat, _ := GTest([]int{0, 10}); math.Abs(stat-2*10*math.Log(2)) > 1e-12 {
+		t.Errorf("G with an empty face = %g", stat) // 0·ln 0 counts as 0
+	}
+	if _, p := GTest(nil); p != 0 {
+		t.Errorf("no data G p = %g, want 0", p)
+	}
+}
+
+// One pair is enough to compute r; only a lag with no pairs fails closed.
+func TestAutocorrelationShortLag(t *testing.T) {
+	_, p := Autocorrelation([]int{1, 4, 2}, 3)
+	if p[1] <= 0 { // lag 2: one pair
+		t.Errorf("lag with one pair p = %g, want > 0", p[1])
+	}
+	if p[2] != 0 { // lag 3: none
+		t.Errorf("lag with no pairs p = %g, want 0", p[2])
+	}
+}
+
+func TestBinomialExact(t *testing.T) {
+	near(t, "k=n", BinomialExact(10, 10, 0.5), 2.0/1024, 1e-15)
+	near(t, "k=0", BinomialExact(0, 10, 0.5), 2.0/1024, 1e-15)
+	near(t, "k=8", BinomialExact(8, 10, 0.5), 2*56.0/1024, 1e-15)
+	near(t, "k=2", BinomialExact(2, 10, 0.5), 2*56.0/1024, 1e-15)
+	near(t, "mean", BinomialExact(5, 10, 0.5), 1, 0)
+	// Skewed, q=0.2 (exact sums of the pmf): each tail, and k just above the mean.
+	near(t, "q=.2 k=1", BinomialExact(1, 10, 0.2), 0.7516192768, 1e-12)
+	near(t, "q=.2 k=3", BinomialExact(3, 10, 0.2), 0.6444009472, 1e-12)
+	near(t, "q=.2 k=5", BinomialExact(5, 10, 0.2), 0.0655869952, 1e-12)
+	// Far from the mean the lower tail sums many slowly shrinking terms
+	// (exact rational sum).
+	near(t, "k=450", BinomialExact(450, 1000, 0.5), 0.0017305360849763176, 1e-12)
+	for _, c := range []struct {
+		k, n    int
+		q, want float64
+	}{{1, 0, 0.5, 0}, {50, 50, 1, 1}, {49, 50, 1, 0}, {0, 50, 0, 1}, {1, 50, 0, 0}, {1, 5, 1.5, 0}, {1, 5, -0.5, 0}} {
+		if p := BinomialExact(c.k, c.n, c.q); p != c.want {
+			t.Errorf("BinomialExact(%d, %d, %g) = %g, want %g", c.k, c.n, c.q, p, c.want)
+		}
+	}
+}
+
+// Faces equal to an odd die's mean are skipped, not counted as high or low.
+func TestRunsSkipsMean(t *testing.T) {
+	with := []int{1, 2, 3, 2, 3, 1, 2, 1, 3, 3, 2, 1}
+	var without []int
+	for _, f := range with {
+		if f != 2 {
+			without = append(without, f)
+		}
+	}
+	z1, _ := Runs(with, 3)
+	z2, _ := Runs(without, 3)
+	if z1 != z2 {
+		t.Errorf("z with mean faces %g, without %g", z1, z2)
+	}
 }
