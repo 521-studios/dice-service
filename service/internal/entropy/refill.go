@@ -68,12 +68,6 @@ func (r *Refiller) Run(ctx context.Context, daily bool) error {
 	if n < Low {
 		var added int
 		added, err = r.refill(ctx, now)
-		if err != nil {
-			// An ANU or write failure holds the lease for an hour, so a
-			// stream of pops can't spend the budget on a dead API.
-			r.cond(ctx, leasePK, "SET #u = :until", "", map[string]string{"#u": "until"},
-				map[string]types.AttributeValue{":until": num(now.Add(time.Hour).Unix())})
-		}
 		if added > 0 {
 			if n, err = r.count(ctx); err != nil {
 				return err
@@ -93,8 +87,14 @@ func (r *Refiller) Run(ctx context.Context, daily bool) error {
 
 // refill spends one budgeted ANU call and writes it as chunks.
 func (r *Refiller) refill(ctx context.Context, now time.Time) (int, error) {
-	if r.Fetch == nil {
+	if r.Fetch == nil || r.Cap <= 0 {
 		return 0, nil
+	}
+	// Before spending, hold the lease for an hour: an ANU failure, or a
+	// timeout mid-call, can't be followed by another call for an hour.
+	if _, err := r.cond(ctx, leasePK, "SET #u = :until", "", map[string]string{"#u": "until"},
+		map[string]types.AttributeValue{":until": num(now.Add(time.Hour).Unix())}); err != nil {
+		return 0, err
 	}
 	month := now.UTC().Format("2006-01")
 	ok, err := r.cond(ctx, budgetPK+month, "ADD #c :one SET #ttl = :ttl", "attribute_not_exists(#c) OR #c < :cap",
@@ -133,6 +133,9 @@ func (r *Refiller) refill(ctx context.Context, now time.Time) (int, error) {
 			written += len(batch) - len(left)
 			batch = left
 		}
+		if len(batch) > 0 {
+			log.Printf("entropy: dropped %d unwritten chunks", len(batch))
+		}
 	}
 	log.Printf("entropy: refilled %d chunks from ANU", written)
 	return written, nil
@@ -147,6 +150,7 @@ func (r *Refiller) count(ctx context.Context) (int, error) {
 			KeyConditionExpression:    aws.String("pk = :pk"),
 			ExpressionAttributeValues: map[string]types.AttributeValue{":pk": &types.AttributeValueMemberS{Value: ChunkPK}},
 			Select:                    types.SelectCount,
+			ConsistentRead:            aws.Bool(true), // it sets the level right after the writes
 			ExclusiveStartKey:         start,
 		})
 		if err != nil {

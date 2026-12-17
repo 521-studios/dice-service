@@ -36,7 +36,7 @@ func newRefillFake(t *testing.T, chunks int) *refillFake {
 
 func (f *refillFake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	f.queries++
-	if aws.ToString(in.KeyConditionExpression) != "pk = :pk" || in.ExpressionAttributeValues[":pk"].(*types.AttributeValueMemberS).Value != ChunkPK || in.Select != types.SelectCount {
+	if aws.ToString(in.KeyConditionExpression) != "pk = :pk" || in.ExpressionAttributeValues[":pk"].(*types.AttributeValueMemberS).Value != ChunkPK || in.Select != types.SelectCount || !aws.ToBool(in.ConsistentRead) {
 		f.t.Fatalf("unexpected query %+v", in)
 	}
 	// Two pages, to prove count follows LastEvaluatedKey.
@@ -155,8 +155,31 @@ func TestLowPoolRefillsOnce(t *testing.T) {
 	if got := db.nums[LevelPK]["level"]; got != int64(db.chunks) {
 		t.Fatalf("level %d, want %d", got, db.chunks)
 	}
-	if got := db.nums[budgetPK+"2026-12"]["calls"]; got != 1 {
-		t.Fatalf("budget calls %d", got)
+	if b := db.nums[budgetPK+"2026-12"]; b["calls"] != 1 || b["ttl"] != noon.AddDate(0, 2, 0).Unix() {
+		t.Fatalf("budget %v", b)
+	}
+	if until := db.nums[leasePK]["until"]; until != noon.Add(time.Hour).Unix() {
+		t.Fatalf("lease until %d: a spending run holds it an hour", until)
+	}
+}
+
+func TestNoSpendHoldsLeaseTwoMinutes(t *testing.T) {
+	db := newRefillFake(t, Low)
+	r, _ := newRefiller(db, nil)
+	if err := r.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if until := db.nums[leasePK]["until"]; until != noon.Add(2*time.Minute).Unix() {
+		t.Fatalf("lease until %d", until)
+	}
+}
+
+func TestZeroCapNeverSpends(t *testing.T) {
+	db := newRefillFake(t, 0)
+	r, calls := newRefiller(db, nil)
+	r.Cap = 0 // ANU_MONTHLY_CAP unset or malformed
+	if err := r.Run(context.Background(), false); err != nil || *calls != 0 {
+		t.Fatalf("err %v, calls %d", err, *calls)
 	}
 }
 
@@ -268,6 +291,13 @@ func TestDailyReportsEmpty(t *testing.T) {
 	r.Run(context.Background(), true)
 	if !strings.Contains(out.String(), EmptyMarker) {
 		t.Fatalf("daily run didn't report empty: %s", out)
+	}
+	// A low pool that isn't empty is not an alarm.
+	out.Reset()
+	db.nums[leasePK], db.chunks = nil, 1
+	r.Run(context.Background(), true)
+	if strings.Contains(out.String(), EmptyMarker) {
+		t.Fatal("reported a non-empty pool as empty")
 	}
 }
 

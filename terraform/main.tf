@@ -212,7 +212,8 @@ resource "aws_lambda_event_source_mapping" "entropy_low" {
   function_name          = aws_lambda_function.api.arn
   starting_position      = "LATEST"
   batch_size             = 100
-  maximum_retry_attempts = 0 # a retry could spend another ANU call
+  maximum_retry_attempts = 0                            # a retry could spend another ANU call
+  depends_on             = [aws_iam_role_policy.lambda] # creation checks the role can read the stream
 
   filter_criteria {
     filter {
