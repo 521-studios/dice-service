@@ -149,7 +149,8 @@ jobs:
           TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
         run: |
           tofu plan -input=false -no-color -out=tfplan -var="env=production" -var="anu_monthly_cap=80" \
-            -var="oidc_issuer=${OIDC_ISSUER}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="user_audiences=${USER_AUDIENCES}"
+            -var="oidc_issuer=${OIDC_ISSUER}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="user_audiences=${USER_AUDIENCES}" \
+            -var="lets_roll_url=https://lets-roll.521studios.com"
       - name: Guard against unreviewed destroys
         working-directory: terraform
         run: |
