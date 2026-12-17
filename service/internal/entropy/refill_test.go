@@ -3,6 +3,7 @@ package entropy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -402,5 +403,20 @@ func TestRecountFailureKeepsTheRefillError(t *testing.T) {
 	err := r.Run(context.Background(), false)
 	if err == nil || !strings.Contains(err.Error(), "throttled") || !strings.Contains(err.Error(), "query down") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestANUFetchFullSize(t *testing.T) {
+	data := make([]string, 1024)
+	for i := range data {
+		data[i] = strings.Repeat("a1b2", 10) // hex16 x 10 blocks = 20 bytes
+	}
+	body, _ := json.Marshal(map[string]any{"success": true, "type": "hex16", "length": "1024", "size": "10", "data": data})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(body) }))
+	defer srv.Close()
+	a := ANU{URL: srv.URL, Client: srv.Client(), Key: func(context.Context) (string, error) { return "k", nil }}
+	b, err := a.Fetch(context.Background())
+	if err != nil || len(b) != Capacity*ChunkSize {
+		t.Fatalf("got %d bytes, %v", len(b), err)
 	}
 }
