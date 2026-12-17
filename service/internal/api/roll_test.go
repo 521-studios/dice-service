@@ -12,6 +12,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/fairness"
 )
 
 func anonymous(*http.Request, auth.Rules) (auth.Caller, error) {
@@ -120,7 +121,7 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"}, Auth{}, nil, nil, nil)
+	h, err := New([]string{"secret"}, Auth{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestAuthErrorBody(t *testing.T) {
 // The deployed handler with no issuers configured still rolls anonymously
 // and refuses any credential.
 func TestRollAuthWiring(t *testing.T) {
-	h, err := New([]string{"s"}, Auth{}, nil, nil, nil)
+	h, err := New([]string{"s"}, Auth{}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,5 +295,45 @@ func TestDoneOnRollError(t *testing.T) {
 	s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6+1d0"}`)))
 	if rec.Code != 400 || !src.done {
 		t.Fatalf("%d done=%v; want a 400 that still hands the chunk back", rec.Code, src.done)
+	}
+}
+
+type fakeRecorder struct{ got [][]fairness.Die }
+
+func (f *fakeRecorder) Record(_ context.Context, d []fairness.Die) error {
+	f.got = append(f.got, d)
+	return nil
+}
+
+// Every die the RNG made is recorded under its own source, kept or not, and
+// a physical face under its reporter's class. A refused roll records nothing.
+func TestFairnessRecord(t *testing.T) {
+	q, c, p521, papi := fairness.Quantum, fairness.CSPRNG, fairness.Pixels521, fairness.PixelsAPI
+	for _, tc := range []struct {
+		name, body string
+		kind       auth.CallerKind
+		q          int
+		want       []fairness.Die
+	}{
+		{"mixed", `{"expr":"2d6"}`, auth.Anonymous, 1, []fairness.Die{{6, 3, q}, {6, 4, c}}},
+		{"advantage rolls twice", `{"structured":{"roll_mode":"advantage","formulas":[{"formula":"1d20"}]}}`, auth.User, 0,
+			[]fairness.Die{{20, 3, c}, {20, 4, c}}},
+		{"pixel via a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}]}`, auth.Service, 1,
+			[]fairness.Die{{6, 3, q}, {20, 17, p521}}},
+		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, []fairness.Die{{20, 2, papi}}},
+		{"refused", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
+	} {
+		src := &quantumFake{Scripted: dice.Scripted{Faces: []int{3, 4}}, q: tc.q}
+		fr := &fakeRecorder{}
+		s := &server{src: func(context.Context) dice.Source { return src }, identify: as(tc.kind, ""), fair: fr}
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(tc.body)))
+		var got []fairness.Die
+		if len(fr.got) == 1 {
+			got = fr.got[0]
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) || (tc.want == nil) != (len(fr.got) == 0) {
+			t.Errorf("%s: %d recorded %v, want %v", tc.name, rec.Code, fr.got, tc.want)
+		}
 	}
 }

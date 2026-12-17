@@ -8,6 +8,7 @@ service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no po
 service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served)
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
+service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl)
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)

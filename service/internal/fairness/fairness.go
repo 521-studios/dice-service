@@ -1,0 +1,176 @@
+// Package fairness records every die the service rolls, for the daily
+// fairness job (ej33.5): exact face counts per day, die size and source
+// (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll), and each
+// instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
+// uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
+package fairness
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// Sources a die can be counted under. They're never pooled.
+const (
+	Quantum   = "quantum"
+	CSPRNG    = "csprng"
+	Pixels521 = "pixels-521" // a physical face reported through a 521 app
+	PixelsAPI = "pixels-api" // a physical face reported by a third-party client
+)
+
+const (
+	// SeqRetention is how long a sequence batch is kept; the daily job has
+	// copied it to S3 long before.
+	SeqRetention = 35 * 24 * time.Hour
+	batchFaces   = 4096
+	flushEvery   = time.Minute
+)
+
+// Die is one face rolled, and where it came from.
+type Die struct {
+	Sides, Face int
+	Source      string
+}
+
+// DB is the DynamoDB calls the recorder makes.
+type DB interface {
+	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+}
+
+// Recorder writes the counts and batches the sequences. The batches live in
+// a one-slot channel, as entropy.Pool's chunk does, so there's no lock.
+// ponytail: a recycled instance loses its unflushed batch; the design accepts
+// that (counts are exact, sequences are a large sample).
+type Recorder struct {
+	db       DB
+	table    string
+	instance string
+	now      func() time.Time
+	seq      chan *batches
+}
+
+type batches struct {
+	faces   map[string][]uint16 // key: SEQ pk
+	n       int                 // faces held
+	batch   int                 // batches this instance has flushed
+	flushed time.Time
+}
+
+// New returns a recorder; instance names this process's sequence stream.
+func New(db DB, table, instance string) *Recorder {
+	r := &Recorder{db: db, table: table, instance: instance, now: time.Now, seq: make(chan *batches, 1)}
+	r.seq <- &batches{faces: map[string][]uint16{}, flushed: r.now()}
+	return r
+}
+
+// Record counts one roll's dice and adds them to the instance's sequences,
+// flushing those at 4096 faces or a minute after the last flush.
+func (r *Recorder) Record(ctx context.Context, dice []Die) error {
+	if len(dice) == 0 {
+		return nil
+	}
+	now := r.now().UTC()
+	day := now.Format(time.DateOnly)
+	if err := r.count(ctx, day, dice); err != nil {
+		return err
+	}
+	var b *batches
+	select {
+	case b = <-r.seq:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { r.seq <- b }()
+	for _, d := range dice {
+		pk := fmt.Sprintf("SEQ#d%d#%s#%s", d.Sides, d.Source, day)
+		b.faces[pk] = append(b.faces[pk], uint16(d.Face))
+	}
+	b.n += len(dice)
+	if b.n < batchFaces && now.Sub(b.flushed) <= flushEvery {
+		return nil
+	}
+	return r.flush(ctx, b, now)
+}
+
+// count adds the roll's faces to each die size and source's day item.
+func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
+	groups := map[string]map[int]int{}
+	for _, d := range dice {
+		pk := fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source)
+		if groups[pk] == nil {
+			groups[pk] = map[int]int{}
+		}
+		groups[pk][d.Face]++
+	}
+	for pk, faces := range groups {
+		keys := make([]int, 0, len(faces))
+		for f := range faces {
+			keys = append(keys, f)
+		}
+		sort.Ints(keys)
+		adds := []string{"n :n"}
+		vals := map[string]types.AttributeValue{}
+		total := 0
+		for _, f := range keys {
+			adds = append(adds, fmt.Sprintf("f%d :f%d", f, f))
+			vals[fmt.Sprintf(":f%d", f)] = num(faces[f])
+			total += faces[f]
+		}
+		vals[":n"] = num(total)
+		_, err := r.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName: aws.String(r.table),
+			Key: map[string]types.AttributeValue{
+				"pk": &types.AttributeValueMemberS{Value: pk},
+				"sk": &types.AttributeValueMemberS{Value: "DAY#" + day},
+			},
+			UpdateExpression:          aws.String("ADD " + strings.Join(adds, ", ")),
+			ExpressionAttributeValues: vals,
+		})
+		if err != nil {
+			return fmt.Errorf("fairness: count %s: %w", pk, err)
+		}
+	}
+	return nil
+}
+
+// flush writes every held sequence as one item each. A batch that fails to
+// write is dropped, not retried: the counts are the exact record.
+func (r *Recorder) flush(ctx context.Context, b *batches, now time.Time) error {
+	var first error
+	ttl := strconv.FormatInt(now.Add(SeqRetention).Unix(), 10)
+	for pk, faces := range b.faces {
+		buf := make([]byte, 2*len(faces))
+		for i, f := range faces {
+			binary.BigEndian.PutUint16(buf[2*i:], f)
+		}
+		_, err := r.db.PutItem(ctx, &dynamodb.PutItemInput{
+			TableName: aws.String(r.table),
+			Item: map[string]types.AttributeValue{
+				"pk":  &types.AttributeValueMemberS{Value: pk},
+				"sk":  &types.AttributeValueMemberS{Value: fmt.Sprintf("%s#%06d", r.instance, b.batch)},
+				"b":   &types.AttributeValueMemberB{Value: buf},
+				"ttl": &types.AttributeValueMemberN{Value: ttl},
+			},
+		})
+		if err != nil && first == nil {
+			first = fmt.Errorf("fairness: flush %s: %w", pk, err)
+		}
+	}
+	b.faces, b.n, b.flushed = map[string][]uint16{}, 0, now
+	b.batch++
+	return first
+}
+
+func num(n int) types.AttributeValue {
+	return &types.AttributeValueMemberN{Value: strconv.Itoa(n)}
+}

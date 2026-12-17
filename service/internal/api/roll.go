@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/oklog/ulid/v2"
 )
@@ -53,16 +55,26 @@ type errorResponse struct {
 	Pos     *int   `json:"pos,omitempty"`     // character offset in that formula
 }
 
-// counter counts the dice the RNG rolled. Physical faces never reach it:
-// the physical source hands those out before calling its inner source.
+// counter keeps the dice the RNG rolled, each with its source. Physical
+// faces never reach it: the physical source hands those out before calling
+// its inner source.
 type counter struct {
-	src dice.Source
-	n   int
+	src  dice.Source
+	q    quantumSource // nil when src isn't a quantum source
+	dice []fairness.Die
 }
 
 func (c *counter) Roll(sides int) int {
-	c.n++
-	return c.src.Roll(sides)
+	before := 0
+	if c.q != nil {
+		before = c.q.Quantum()
+	}
+	face, src := c.src.Roll(sides), fairness.CSPRNG
+	if c.q != nil && c.q.Quantum() > before {
+		src = fairness.Quantum
+	}
+	c.dice = append(c.dice, fairness.Die{Sides: sides, Face: face, Source: src})
+	return face
 }
 
 // quantumSource is a source that knows which of its dice came from the
@@ -128,11 +140,12 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		st = &dice.Structured{Formulas: []dice.Formula{{Formula: req.Expr, Label: req.Label}}}
 	}
 	c := &counter{src: s.src(r.Context())}
+	c.q, _ = c.src.(quantumSource)
 	res, err := dice.RollStructured(*st, req.Physical, c)
 	quantum := 0
-	if q, ok := c.src.(quantumSource); ok {
-		q.Done()
-		quantum = q.Quantum()
+	if c.q != nil {
+		c.q.Done()
+		quantum = c.q.Quantum()
 	}
 	if err != nil {
 		var de *dice.Error
@@ -151,7 +164,8 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, e)
 		return
 	}
-	source, id := sourceLabel(quantum, c.n-quantum, len(req.Physical)), ulid.Make().String()
+	s.record(r.Context(), caller.Kind, c.dice, req.Physical)
+	source, id := sourceLabel(quantum, len(c.dice)-quantum, len(req.Physical)), ulid.Make().String()
 	var resp any = structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id}
 	if req.Structured == nil {
 		sec := res.Sections[0]
@@ -199,5 +213,24 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("write response: %v", err)
+	}
+}
+
+// record counts a rolled roll's dice for fairness tracking. Every die the RNG
+// produced counts, kept or not (rerolls, advantage's other roll): the test is
+// of the source. A failed write is logged, never the caller's problem.
+func (s *server) record(ctx context.Context, kind auth.CallerKind, rolled []fairness.Die, physical []dice.Physical) {
+	if s.fair == nil {
+		return
+	}
+	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
+	if kind == auth.User || kind == auth.Service {
+		reporter = fairness.Pixels521
+	}
+	for _, p := range physical {
+		rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Source: reporter})
+	}
+	if err := s.fair.Record(ctx, rolled); err != nil {
+		log.Printf("roll: %v", err)
 	}
 }
