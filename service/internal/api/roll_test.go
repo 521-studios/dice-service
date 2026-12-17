@@ -309,21 +309,37 @@ func (f *fakeRecorder) Record(_ context.Context, d []fairness.Die) error {
 // a physical face under its reporter's class. A refused roll records nothing.
 func TestFairnessRecord(t *testing.T) {
 	q, c, p521, papi := fairness.Quantum, fairness.CSPRNG, fairness.Pixels521, fairness.PixelsAPI
+	die := func(sides, face int, src string) fairness.Die {
+		return fairness.Die{Sides: sides, Face: face, Source: src}
+	}
+	exploded := make([]fairness.Die, dice.MaxExplosions+1)
+	for i := range exploded {
+		exploded[i] = die(2, 2, c)
+	}
 	for _, tc := range []struct {
 		name, body string
 		kind       auth.CallerKind
 		q          int
 		want       []fairness.Die
 	}{
-		{"mixed", `{"expr":"2d6"}`, auth.Anonymous, 1, []fairness.Die{{6, 3, q}, {6, 4, c}}},
+		{"mixed", `{"expr":"2d6"}`, auth.Anonymous, 1, []fairness.Die{die(6, 3, q), die(6, 4, c)}},
 		{"advantage rolls twice", `{"structured":{"roll_mode":"advantage","formulas":[{"formula":"1d20"}]}}`, auth.User, 0,
-			[]fairness.Die{{20, 3, c}, {20, 4, c}}},
+			[]fairness.Die{die(20, 3, c), die(20, 4, c)}},
 		{"pixel via a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}]}`, auth.Service, 1,
-			[]fairness.Die{{6, 3, q}, {20, 17, p521}}},
-		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, []fairness.Die{{20, 2, papi}}},
-		{"refused", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
+			[]fairness.Die{die(6, 3, q), die(20, 17, p521)}},
+		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, []fairness.Die{die(20, 2, papi)}},
+		{"refused before rolling", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
+		{"refused after rolling: the dice still count", `{"expr":"1d2e"}`, auth.Anonymous, 0, exploded},
+		{"a refused roll's physical face doesn't count", `{"expr":"1d6","physical":[{"die":20,"face":2}]}`, auth.User, 0, []fairness.Die{die(6, 3, c)}},
 	} {
-		src := &quantumFake{Scripted: dice.Scripted{Faces: []int{3, 4}}, q: tc.q}
+		faces := []int{3, 4}
+		if len(tc.want) == len(exploded) {
+			faces = make([]int, len(exploded)+1)
+			for i := range faces {
+				faces[i] = 2
+			}
+		}
+		src := &quantumFake{Scripted: dice.Scripted{Faces: faces}, q: tc.q}
 		fr := &fakeRecorder{}
 		s := &server{src: func(context.Context) dice.Source { return src }, identify: as(tc.kind, ""), fair: fr}
 		rec := httptest.NewRecorder()

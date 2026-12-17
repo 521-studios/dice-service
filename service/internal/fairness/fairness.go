@@ -8,6 +8,7 @@ package fairness
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -146,7 +147,7 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 // flush writes every held sequence as one item each. A batch that fails to
 // write is dropped, not retried: the counts are the exact record.
 func (r *Recorder) flush(ctx context.Context, b *batches, now time.Time) error {
-	var first error
+	var errs []error
 	ttl := strconv.FormatInt(now.Add(SeqRetention).Unix(), 10)
 	for pk, faces := range b.faces {
 		buf := make([]byte, 2*len(faces))
@@ -162,13 +163,13 @@ func (r *Recorder) flush(ctx context.Context, b *batches, now time.Time) error {
 				"ttl": &types.AttributeValueMemberN{Value: ttl},
 			},
 		})
-		if err != nil && first == nil {
-			first = fmt.Errorf("fairness: flush %s: %w", pk, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("fairness: flush %s: %w", pk, err))
 		}
 	}
 	b.faces, b.n, b.flushed = map[string][]uint16{}, 0, now
 	b.batch++
-	return first
+	return errors.Join(errs...)
 }
 
 func num(n int) types.AttributeValue {

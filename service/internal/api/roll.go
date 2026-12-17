@@ -142,6 +142,14 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	c := &counter{src: s.src(r.Context())}
 	c.q, _ = c.src.(quantumSource)
 	res, err := dice.RollStructured(*st, req.Physical, c)
+	// Dice rolled before a runtime 400 (an explosion or total cap) count too:
+	// dropping them would drop mostly high faces. A refused roll's physical
+	// faces weren't used, so only a rolled roll's count.
+	physical := req.Physical
+	if err != nil {
+		physical = nil
+	}
+	s.record(r.Context(), caller.Kind, c.dice, physical)
 	quantum := 0
 	if c.q != nil {
 		c.q.Done()
@@ -164,7 +172,6 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, e)
 		return
 	}
-	s.record(r.Context(), caller.Kind, c.dice, req.Physical)
 	source, id := sourceLabel(quantum, len(c.dice)-quantum, len(req.Physical)), ulid.Make().String()
 	var resp any = structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id}
 	if req.Structured == nil {
@@ -216,11 +223,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	}
 }
 
-// record counts a rolled roll's dice for fairness tracking. Every die the RNG
+// record counts a roll's dice for fairness tracking. Every die the RNG
 // produced counts, kept or not (rerolls, advantage's other roll): the test is
 // of the source. A failed write is logged, never the caller's problem.
 func (s *server) record(ctx context.Context, kind auth.CallerKind, rolled []fairness.Die, physical []dice.Physical) {
-	if s.fair == nil {
+	if s.fair == nil || len(rolled)+len(physical) == 0 {
 		return
 	}
 	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
