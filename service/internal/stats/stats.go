@@ -148,6 +148,30 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 	return r, p
 }
 
+// BinomialExact is the exact two-sided p-value of k successes in n trials
+// with success probability q: twice the smaller tail, capped at 1. The
+// normal approximation (BinomialZ) is badly skewed when nq is small.
+func BinomialExact(k, n int, q float64) float64 {
+	if n <= 0 || k < 0 || k > n || q <= 0 || q >= 1 {
+		return 0
+	}
+	lf := func(x int) float64 { v, _ := math.Lgamma(float64(x) + 1); return v }
+	pk := math.Exp(lf(n) - lf(k) - lf(n-k) + float64(k)*math.Log(q) + float64(n-k)*math.Log1p(-q))
+	tail, term := pk, pk
+	if float64(k) >= float64(n)*q { // P(X >= k)
+		for j := k; j < n && term > tail*1e-17; j++ {
+			term *= float64(n-j) / float64(j+1) * q / (1 - q)
+			tail += term
+		}
+	} else { // P(X <= k)
+		for j := k; j > 0 && term > tail*1e-17; j-- {
+			term *= float64(j) / float64(n-j+1) * (1 - q) / q
+			tail += term
+		}
+	}
+	return min(1, 2*tail)
+}
+
 // BinomialZ is the two-sided p-value of k successes in n trials with
 // success probability q (normal approximation; fine for large n).
 func BinomialZ(k, n int, q float64) (z, p float64) {

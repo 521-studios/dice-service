@@ -303,9 +303,8 @@ resource "aws_cloudwatch_metric_alarm" "entropy_empty" {
 # ─── Daily fairness job (ej33.5) ─────────────────────────────────────────────
 # Its own function from the same zip (JOB=fairness), for a timeout the API
 # shouldn't have. At 00:30 UTC it tests yesterday's dice and writes
-# fairness/latest.json, history/<date>.json and export/<date>/… here, plus
-# FAIRNESS/SNAP#<date> in the table. 521-infra's boundary allows exactly this
-# bucket and function name.
+# fairness/latest.json, history/<date>.json and export/<date>/… here.
+# 521-infra's boundary allows exactly this bucket and function name.
 resource "aws_s3_bucket" "fairness" {
   bucket        = "521studios-${local.name}-fairness"
   force_destroy = var.env != "production"
@@ -369,8 +368,8 @@ resource "aws_lambda_permission" "fairness_daily" {
   source_arn    = aws_cloudwatch_event_rule.fairness_daily.arn
 }
 
-# The job logs FAIRNESS_ALARM when a cumulative (or the day's adjusted order)
-# p-value for quantum or csprng drops below 1e-6.
+# The job logs FAIRNESS_ALARM when a cumulative chi-squared/KS (or the day's
+# adjusted order) p-value for quantum or csprng drops below 1e-6.
 resource "aws_cloudwatch_log_metric_filter" "fairness_alarm" {
   name           = "${local.name}-fairness-alarm"
   log_group_name = aws_cloudwatch_log_group.fairness.name
@@ -387,6 +386,25 @@ resource "aws_cloudwatch_metric_alarm" "fairness" {
   alarm_description   = "The daily fairness job found an RNG test below p=1e-6. Search the ${local.name}-fairness log for FAIRNESS_ALARM; fairness/latest.json has the numbers."
   namespace           = "dice-service/${var.env}"
   metric_name         = "FairnessAlarm"
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = aws_sns_topic.alarms[*].arn
+  ok_actions          = aws_sns_topic.alarms[*].arn
+  tags                = local.tags
+}
+
+# A failed run (scan, corrupt count, S3 put) returns an error; this makes it
+# visible instead of leaving latest.json silently stale.
+resource "aws_cloudwatch_metric_alarm" "fairness_errors" {
+  alarm_name          = "${local.name}-fairness-errors"
+  alarm_description   = "The daily fairness job failed (after Lambda's retries). Its log, /aws/lambda/${local.name}-fairness, has the error."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.fairness.function_name }
   statistic           = "Sum"
   period              = 86400
   evaluation_periods  = 1

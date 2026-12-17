@@ -28,10 +28,9 @@ const AlarmP = 1e-6
 // MaxLag is the longest autocorrelation lag the daily job tests.
 const MaxLag = 20
 
-// JobDB is the DynamoDB calls the daily job makes.
+// JobDB is the DynamoDB call the daily job makes.
 type JobDB interface {
 	Scan(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error)
-	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
 }
 
 // Blobs is the S3 call the daily job makes.
@@ -40,7 +39,7 @@ type Blobs interface {
 }
 
 // Job is the daily fairness run: it tests one day's dice and everything up
-// to that day, then writes the snapshot and the raw exports.
+// to that day, then writes the snapshot and the raw exports to S3.
 type Job struct {
 	DB     JobDB
 	Table  string
@@ -73,16 +72,20 @@ type Counts struct {
 	Tests *CountTests `json:"tests,omitempty"`
 }
 
-// CountTests are the tests on a face distribution. FairWithinPct is the 5σ
-// precision reached: every face's share is within ±x% of 1/sides, or it's
-// listed in Outside5Sigma.
+// CountTests are the tests on a face distribution. G is reported only from
+// 20 expected per face: below that its χ² approximation runs small on a fair
+// die. FairWithinPct is the 5σ precision reached (±x% of 1/sides);
+// Outside5Sigma lists the faces whose exact binomial p is past 5σ's.
 type CountTests struct {
 	ChiSquared    Test    `json:"chi_squared"`
-	G             Test    `json:"g"`
+	G             *Test   `json:"g,omitempty"`
 	KS            Test    `json:"ks"`
 	FairWithinPct float64 `json:"fair_within_pct"`
 	Outside5Sigma []int   `json:"outside_5sigma,omitempty"`
 }
+
+// p5Sigma is the two-sided p-value of a 5σ normal deviation.
+var p5Sigma = math.Erfc(5 / math.Sqrt2)
 
 // Test is a statistic and its p-value.
 type Test struct {
@@ -158,12 +161,18 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 			case parts[0] == "STATS" && len(parts) == 3 && strings.HasPrefix(sk, "DAY#"):
 				d := strings.TrimPrefix(sk, "DAY#")
 				k, ok := parseDie(parts[1], parts[2])
-				if !ok || d > date {
+				if !ok {
+					log.Printf("fairness: skipping %s/%s: bad die or source", pk, sk)
+					continue
+				}
+				if d > date {
 					continue
 				}
 				faces := make([]int, k.sides)
 				for f := 1; f <= k.sides; f++ {
-					faces[f-1] = numAttr(it[fmt.Sprintf("f%d", f)])
+					if faces[f-1], err = numAttr(it[fmt.Sprintf("f%d", f)]); err != nil {
+						return nil, nil, nil, fmt.Errorf("fairness: %s/%s f%d: %w", pk, sk, f, err)
+					}
 				}
 				cum[k] = add(cum[k], faces)
 				if d == date {
@@ -173,7 +182,8 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 				k, ok := parseDie(parts[1], parts[2])
 				b, isB := it["b"].(*types.AttributeValueMemberB)
 				inst, _, cut := strings.Cut(sk, "#")
-				if !ok || !isB || !cut {
+				if !ok || !isB || !cut || len(b.Value)%2 != 0 {
+					log.Printf("fairness: skipping %s/%s: bad key or batch", pk, sk)
 					continue
 				}
 				if batches[k] == nil {
@@ -261,13 +271,15 @@ func counts(faces []int, sides int) Counts {
 	}
 	t := &CountTests{}
 	t.ChiSquared.Stat, t.ChiSquared.P = stats.ChiSquared(faces)
-	t.G.Stat, t.G.P = stats.GTest(faces)
+	if c.N >= 20*sides {
+		t.G = &Test{}
+		t.G.Stat, t.G.P = stats.GTest(faces)
+	}
 	t.KS.Stat, t.KS.P = stats.KS(faces)
 	q := 1 / float64(sides)
-	half := 5 * math.Sqrt(q*(1-q)/float64(c.N))
-	t.FairWithinPct = 100 * half / q
+	t.FairWithinPct = 100 * 5 * math.Sqrt(q*(1-q)/float64(c.N)) / q
 	for i, f := range faces {
-		if math.Abs(float64(f)/float64(c.N)-q) > half {
+		if stats.BinomialExact(f, c.N, q) < p5Sigma {
 			t.Outside5Sigma = append(t.Outside5Sigma, i+1)
 		}
 	}
@@ -337,7 +349,7 @@ func alarms(s Snapshot) []string {
 		}
 		name := d.Die + " " + d.Source
 		if t := d.Cumulative.Tests; t != nil {
-			for test, p := range map[string]float64{"chi_squared": t.ChiSquared.P, "g": t.G.P, "ks": t.KS.P} {
+			for test, p := range map[string]float64{"chi_squared": t.ChiSquared.P, "ks": t.KS.P} {
 				if p < AlarmP {
 					out = append(out, fmt.Sprintf("%s cumulative %s p=%g", name, test, p))
 				}
@@ -360,7 +372,8 @@ func alarms(s Snapshot) []string {
 }
 
 // write puts the exports and history first and latest.json last, so latest
-// never points at a day whose exports are missing.
+// never points at a day whose exports are missing. S3 is the only record:
+// the public API (part 3) reads it.
 func (j *Job) write(ctx context.Context, s Snapshot) error {
 	snapJSON, err := json.Marshal(s)
 	if err != nil {
@@ -392,23 +405,7 @@ func (j *Job) write(ctx context.Context, s Snapshot) error {
 	if err := j.put(ctx, "fairness/history/"+s.Date+".json", "application/json", snapJSON); err != nil {
 		return err
 	}
-	if err := j.put(ctx, "fairness/latest.json", "application/json", snapJSON); err != nil {
-		return err
-	}
-	// ponytail: the whole snapshot in one item; past DynamoDB's 400 KB (many
-	// d1000 sources) this put fails and the S3 copy is the record.
-	_, err = j.DB.PutItem(ctx, &dynamodb.PutItemInput{
-		TableName: aws.String(j.Table),
-		Item: map[string]types.AttributeValue{
-			"pk":   &types.AttributeValueMemberS{Value: "FAIRNESS"},
-			"sk":   &types.AttributeValueMemberS{Value: "SNAP#" + s.Date},
-			"json": &types.AttributeValueMemberS{Value: string(snapJSON)},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("fairness: snapshot item: %w", err)
-	}
-	return nil
+	return j.put(ctx, "fairness/latest.json", "application/json", snapJSON)
 }
 
 func (j *Job) put(ctx context.Context, key, contentType string, body []byte) error {
@@ -469,10 +466,13 @@ func str(av types.AttributeValue) string {
 	return ""
 }
 
-func numAttr(av types.AttributeValue) int {
-	if n, ok := av.(*types.AttributeValueMemberN); ok {
-		v, _ := strconv.Atoi(n.Value)
-		return v
+// numAttr reads a count; a missing face is 0.
+func numAttr(av types.AttributeValue) (int, error) {
+	switch v := av.(type) {
+	case nil:
+		return 0, nil
+	case *types.AttributeValueMemberN:
+		return strconv.Atoi(v.Value)
 	}
-	return 0
+	return 0, fmt.Errorf("not a number: %T", av)
 }

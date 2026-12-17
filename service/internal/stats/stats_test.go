@@ -129,6 +129,9 @@ func TestGTest(t *testing.T) {
 	if _, p := GTest([]int{5, 0, 0}); p > 1e-2 {
 		t.Errorf("stuck die G p = %g", p)
 	}
+	if stat, _ := GTest([]int{0, 10}); math.Abs(stat-2*10*math.Log(2)) > 1e-12 {
+		t.Errorf("G with an empty face = %g", stat) // 0·ln 0 counts as 0
+	}
 	if _, p := GTest(nil); p != 0 {
 		t.Errorf("no data G p = %g, want 0", p)
 	}
@@ -142,5 +145,36 @@ func TestAutocorrelationShortLag(t *testing.T) {
 	}
 	if p[2] != 0 { // lag 3: none
 		t.Errorf("lag with no pairs p = %g, want 0", p[2])
+	}
+}
+
+func TestBinomialExact(t *testing.T) {
+	near(t, "k=n", BinomialExact(10, 10, 0.5), 2.0/1024, 1e-15)
+	near(t, "k=0", BinomialExact(0, 10, 0.5), 2.0/1024, 1e-15)
+	near(t, "k=8", BinomialExact(8, 10, 0.5), 2*56.0/1024, 1e-15)
+	near(t, "k=2", BinomialExact(2, 10, 0.5), 2*56.0/1024, 1e-15)
+	near(t, "mean", BinomialExact(5, 10, 0.5), 1, 0)
+	// Skewed, q=0.2 (exact sums of the pmf): each tail, and k just above the mean.
+	near(t, "q=.2 k=1", BinomialExact(1, 10, 0.2), 0.7516192768, 1e-12)
+	near(t, "q=.2 k=3", BinomialExact(3, 10, 0.2), 0.6444009472, 1e-12)
+	near(t, "q=.2 k=5", BinomialExact(5, 10, 0.2), 0.0655869952, 1e-12)
+	if p := BinomialExact(1, 0, 0.5); p != 0 {
+		t.Errorf("no trials p = %g", p)
+	}
+}
+
+// Faces equal to an odd die's mean are skipped, not counted as high or low.
+func TestRunsSkipsMean(t *testing.T) {
+	with := []int{1, 2, 3, 2, 3, 1, 2, 1, 3, 3, 2, 1}
+	var without []int
+	for _, f := range with {
+		if f != 2 {
+			without = append(without, f)
+		}
+	}
+	z1, _ := Runs(with, 3)
+	z2, _ := Runs(without, 3)
+	if z1 != z2 {
+		t.Errorf("z with mean faces %g, without %g", z1, z2)
 	}
 }

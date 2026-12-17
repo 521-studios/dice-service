@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -23,11 +24,14 @@ import (
 
 type scanDB struct {
 	pages [][]map[string]types.AttributeValue
-	puts  []*dynamodb.PutItemInput
+	err   error
 	scans int
 }
 
 func (f *scanDB) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	i := f.scans
 	f.scans++
 	out := &dynamodb.ScanOutput{Items: f.pages[i]}
@@ -40,21 +44,22 @@ func (f *scanDB) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dyna
 	return out, nil
 }
 
-func (f *scanDB) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	f.puts = append(f.puts, in)
-	return &dynamodb.PutItemOutput{}, nil
-}
-
 type fakeS3 struct {
-	keys []string
-	objs map[string][]byte
+	keys   []string
+	objs   map[string][]byte
+	types  map[string]string
+	failOn string // a key whose put fails
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if aws.ToString(in.Key) == f.failOn {
+		return nil, errors.New("s3 down")
+	}
 	b, _ := io.ReadAll(in.Body)
 	if f.objs == nil {
-		f.objs = map[string][]byte{}
+		f.objs, f.types = map[string][]byte{}, map[string]string{}
 	}
+	f.types[aws.ToString(in.Key)] = aws.ToString(in.ContentType)
 	f.keys = append(f.keys, aws.ToString(in.Key))
 	f.objs[aws.ToString(in.Key)] = b
 	return &s3.PutObjectOutput{}, nil
@@ -111,9 +116,13 @@ func TestDailyJob(t *testing.T) {
 		},
 		{
 			seqItem("SEQ#d6#quantum#2026-12-16", "instA#000000", a0),
-			seqItem("SEQ#d6#quantum#2026-12-16", "instB#000000", []uint16{3, 4}), // too short to test
-			dayItem("STATS#d6#pixels-521", "2026-12-16", 1, 0, 0, 0, 0, 1),       // too few to test
-			dayItem("STATS#d1#csprng", "2026-12-16", 7),                          // a d1 isn't random
+			seqItem("SEQ#d6#quantum#2026-12-16", "instB#000000", []uint16{3, 4}),                                                         // too short to test
+			dayItem("STATS#d6#pixels-521", "2026-12-16", 1, 0, 0, 0, 0, 1),                                                               // too few to test
+			dayItem("STATS#d1#csprng", "2026-12-16", 7),                                                                                  // a d1 isn't random
+			seqItem("SEQ#d6#quantum#2026-12-15", "instC#000000", a0),                                                                     // another day
+			dayItem("STATS#x6#quantum", "2026-12-16", 5),                                                                                 // malformed: skipped
+			{"pk": sv("SEQ#d6#quantum#2026-12-16"), "sk": sv("instD#000000"), "b": &types.AttributeValueMemberB{Value: []byte{0, 1, 0}}}, // odd length: skipped
+			dayItem("STATS#d6#quantum", "2026-12-14", 100, 100, 100, 100, 100, 100),
 		},
 	}}
 	blobs := &fakeS3{}
@@ -133,13 +142,13 @@ func TestDailyJob(t *testing.T) {
 		t.Fatalf("dice %+v, want d6 quantum and d6 pixels-521 (no d1)", snap.Dice)
 	}
 	q := find(t, snap, "d6", "quantum")
-	if q.Day.N != 60 || q.Cumulative.N != 660 || q.Cumulative.Faces[0] != 110 {
+	if q.Day.N != 60 || q.Cumulative.N != 1260 || q.Cumulative.Faces[0] != 210 {
 		t.Errorf("counts day %+v cumulative %+v", q.Day, q.Cumulative)
 	}
-	if ct := q.Cumulative.Tests; ct == nil || ct.ChiSquared.P != 1 || ct.G.P != 1 || len(ct.Outside5Sigma) != 0 {
+	if ct := q.Cumulative.Tests; ct == nil || ct.ChiSquared.P != 1 || ct.G == nil || ct.G.P != 1 || ct.KS.P != 1 || len(ct.Outside5Sigma) != 0 {
 		t.Errorf("perfectly even counts: %+v", ct)
-	} else if want := 100 * 5 * math.Sqrt(5.0/660); math.Abs(ct.FairWithinPct-want) > 1e-9 {
-		// 5σ half-width of a d6 face share at n=660, relative to 1/6: 5·√((1-q)/(qn))
+	} else if want := 100 * 5 * math.Sqrt(5.0/1260); math.Abs(ct.FairWithinPct-want) > 1e-9 {
+		// 5σ half-width of a d6 face share at n=1260, relative to 1/6: 5·√((1-q)/(qn))
 		t.Errorf("fair within %g%%, want %g%%", ct.FairWithinPct, want)
 	}
 	seq := q.Sequences
@@ -157,18 +166,19 @@ func TestDailyJob(t *testing.T) {
 	if blobs.keys[0] != "fairness/export/2026-12-16/counts.csv" || blobs.keys[len(blobs.keys)-1] != "fairness/latest.json" {
 		t.Errorf("write order %v", blobs.keys)
 	}
-	if csv := string(blobs.objs["fairness/export/2026-12-16/counts.csv"]); !strings.Contains(csv, "2026-12-16,d6,quantum,1,10\n") {
+	if csv := string(blobs.objs["fairness/export/2026-12-16/counts.csv"]); !strings.Contains(csv, "2026-12-16,d6,quantum,6,10\n") || !strings.Contains(csv, "2026-12-16,d6,pixels-521,6,1\n") {
 		t.Errorf("counts.csv:\n%s", csv)
 	}
 	if _, ok := blobs.objs["fairness/history/2026-12-16.json"]; !ok {
 		t.Error("no history object")
 	}
-	streams := unpack(t, blobs.objs["fairness/export/2026-12-16/sequences/d6-quantum.bin.gz"])
+	seqKey := "fairness/export/2026-12-16/sequences/d6-quantum.bin.gz"
+	if blobs.types[seqKey] != "application/gzip" || blobs.types["fairness/latest.json"] != "application/json" {
+		t.Errorf("content types %v", blobs.types)
+	}
+	streams := unpack(t, blobs.objs[seqKey])
 	if len(streams) != 2 || !slices.Equal(streams[0], append(append([]uint16{}, a0...), a1...)) || !slices.Equal(streams[1], []uint16{3, 4}) {
 		t.Errorf("sequence export: %d streams", len(streams))
-	}
-	if len(db.puts) != 1 || str(db.puts[0].Item["pk"]) != "FAIRNESS" || str(db.puts[0].Item["sk"]) != "SNAP#2026-12-16" {
-		t.Errorf("snapshot item %+v", db.puts)
 	}
 }
 
@@ -187,7 +197,7 @@ func TestAlarms(t *testing.T) {
 		{Die: "d6", Source: CSPRNG, Cumulative: counts([]int{500, 500, 500, 500, 500, 500}, 6)},
 	}}
 	got := alarms(s)
-	want := []string{"chi_squared", "g", "ks", "runs", "lag 2"}
+	want := []string{"chi_squared", "ks", "runs", "lag 2"} // G never alarms: anti-conservative at small n
 	if len(got) != len(want) {
 		t.Fatalf("alarms %q", got)
 	}
@@ -248,9 +258,109 @@ func TestSequenceBonferroni(t *testing.T) {
 	if want := min(1, 2*min(pa, pb)); math.Abs(r.Tests.RunsP-want) > 1e-12 {
 		t.Errorf("runs p %g, want %g", r.Tests.RunsP, want)
 	}
-	ra, _ := stats.Autocorrelation(toInts(a), 1)
-	rb, _ := stats.Autocorrelation(toInts(b), 1)
+	ra, qa := stats.Autocorrelation(toInts(a), 1)
+	rb, qb := stats.Autocorrelation(toInts(b), 1)
+	if want := min(1, 2*min(qa[0], qb[0])); math.Abs(r.Tests.AutocorrP[0]-want) > 1e-12 {
+		t.Errorf("autocorrelation p %g, want %g", r.Tests.AutocorrP[0], want)
+	}
 	if want := (ra[0]*500 + rb[0]*400) / 900; math.Abs(r.Tests.AutocorrR[0]-want) > 1e-12 {
 		t.Errorf("r1 %g, want %g", r.Tests.AutocorrR[0], want)
+	}
+}
+
+func TestDailyJobErrors(t *testing.T) {
+	ctx := context.Background()
+	if err := (&Job{DB: &scanDB{err: errors.New("throttled")}, S3: &fakeS3{}}).Run(ctx, "2026-12-16"); err == nil {
+		t.Error("a failed scan must be an error")
+	}
+	bad := &scanDB{pages: [][]map[string]types.AttributeValue{{
+		{"pk": sv("STATS#d6#quantum"), "sk": sv("DAY#2026-12-16"), "f3": &types.AttributeValueMemberN{Value: "abc"}},
+	}}}
+	if err := (&Job{DB: bad, S3: &fakeS3{}}).Run(ctx, "2026-12-16"); err == nil {
+		t.Error("a corrupt count must be an error")
+	}
+	blobs := &fakeS3{failOn: "fairness/history/2026-12-16.json"}
+	ok := &scanDB{pages: [][]map[string]types.AttributeValue{{dayItem("STATS#d6#quantum", "2026-12-16", 9, 9, 9, 9, 9, 9)}}}
+	if err := (&Job{DB: ok, S3: blobs}).Run(ctx, "2026-12-16"); err == nil {
+		t.Error("a failed put must be an error")
+	}
+	if _, wrote := blobs.objs["fairness/latest.json"]; wrote {
+		t.Error("latest.json written after the history put failed")
+	}
+}
+
+// Every stream short: counted, not tested.
+func TestSequencesAllShort(t *testing.T) {
+	r := sequences(map[string][]uint16{"a": make([]uint16, stats.MinSequence-1)}, 6)
+	if r.Streams != 1 || r.Short != 1 || r.Tests != nil {
+		t.Errorf("%+v", r)
+	}
+	full := make([]uint16, stats.MinSequence)
+	for i := range full {
+		full[i] = uint16(i%6 + 1)
+	}
+	if r := sequences(map[string][]uint16{"a": full}, 6); r.Short != 0 || r.Tests == nil {
+		t.Errorf("a stream of exactly MinSequence must be tested: %+v", r)
+	}
+}
+
+func TestCountsMinimums(t *testing.T) {
+	if c := counts([]int{5, 5, 5, 5, 5, 4}, 6); c.Tests != nil {
+		t.Errorf("tests under 5 per face: %+v", c.Tests)
+	}
+	c := counts([]int{5, 5, 5, 5, 5, 5}, 6)
+	if c.Tests == nil || c.Tests.G != nil {
+		t.Errorf("at 5 per face: chi-squared yes, G no: %+v", c.Tests)
+	}
+	c = counts([]int{20, 20, 20, 20, 20, 21}, 6)
+	if c.Tests == nil || c.Tests.G == nil {
+		t.Fatalf("at 20 per face G runs: %+v", c.Tests)
+	}
+	gs, gp := stats.GTest(c.Faces)
+	ks, kp := stats.KS(c.Faces)
+	if c.Tests.G.Stat != gs || c.Tests.G.P != gp || c.Tests.KS.Stat != ks || c.Tests.KS.P != kp {
+		t.Errorf("G %+v KS %+v", c.Tests.G, c.Tests.KS)
+	}
+}
+
+// A fair d1000 at the 5-per-face minimum: the normal approximation flagged
+// a face in ~2% of snapshots; the exact tail must not.
+func TestOutside5SigmaFairD1000(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	flagged := 0
+	for range 200 {
+		faces := make([]int, 1000)
+		for range 5000 {
+			faces[rng.IntN(1000)]++
+		}
+		if len(counts(faces, 1000).Tests.Outside5Sigma) > 0 {
+			flagged++
+		}
+	}
+	if flagged > 0 {
+		t.Errorf("fair d1000 flagged in %d of 200 snapshots", flagged)
+	}
+}
+
+func TestBiasedFaceOutside5SigmaExact(t *testing.T) {
+	// d1000 at 5 per face: a face seen 25 times (5x expected) is far out.
+	faces := make([]int, 1000)
+	for i := range faces {
+		faces[i] = 5
+	}
+	faces[0] = 25
+	if got := counts(faces, 1000).Tests.Outside5Sigma; len(got) != 1 || got[0] != 1 {
+		t.Errorf("outside 5σ: %v", got)
+	}
+}
+
+func TestParseDie(t *testing.T) {
+	for _, c := range []struct {
+		die, src string
+		ok       bool
+	}{{"d20", "quantum", true}, {"d1000", "csprng", true}, {"d1001", "csprng", false}, {"d0", "csprng", false}, {"x20", "csprng", false}, {"d20", "", false}, {"d2x", "csprng", false}} {
+		if _, ok := parseDie(c.die, c.src); ok != c.ok {
+			t.Errorf("parseDie(%q, %q) ok=%v", c.die, c.src, ok)
+		}
 	}
 }
