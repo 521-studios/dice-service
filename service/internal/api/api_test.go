@@ -122,11 +122,11 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 }
 
 // Each route identifies its caller with its own rules (a PAT's scope
-// differs: dice.write to roll, dice.read for history), and newServer wires
+// differs: dice.write to roll and manage devices, dice.read for history), and newServer wires
 // the two from Auth.
 func TestRouteRules(t *testing.T) {
 	roll, read := auth.Rules{PATScope: "dice.write"}, auth.Rules{PATScope: "dice.read"}
-	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{}, nil, entropy.NewPool(nil, ""), nil, nil)
+	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{}, &fakeDevices{}, entropy.NewPool(nil, ""), nil, nil)
 	if s.rollRules.PATScope != "dice.write" || s.historyRules.PATScope != "dice.read" {
 		t.Fatalf("newServer rules: roll %+v, history %+v", s.rollRules, s.historyRules)
 	}
@@ -138,8 +138,9 @@ func TestRouteRules(t *testing.T) {
 	s.src = func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{1}} }
 	serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
 	serve(s, "GET", "/api/dice/rolls", "")
-	if strings.Join(got, ",") != "dice.write,dice.read" {
-		t.Errorf("rules used: %v, want roll then read", got)
+	serve(s, "GET", "/api/dice/devices", "")
+	if strings.Join(got, ",") != "dice.write,dice.read,dice.write" {
+		t.Errorf("rules used: %v, want roll, read, then roll's for devices", got)
 	}
 }
 
