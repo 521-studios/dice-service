@@ -59,6 +59,16 @@ func (f *fakeDevices) Bind(_ context.Context, sub, id string, b *devices.Binding
 	return devices.Device{PixelID: id, Sides: 20, Binding: b}, nil
 }
 
+func (f *fakeDevices) Get(_ context.Context, sub, id string) (devices.Device, error) {
+	if f.err != nil {
+		return devices.Device{}, f.err
+	}
+	if id != "px20" || sub != "alice" {
+		return devices.Device{}, devices.ErrNotFound
+	}
+	return devices.Device{PixelID: id, Sides: 20}, nil
+}
+
 func (f *fakeDevices) Delete(_ context.Context, sub, id string) error {
 	if f.err != nil {
 		return f.err

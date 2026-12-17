@@ -187,6 +187,12 @@ func TestRegistry(t *testing.T) {
 	if ds, _ := s.List(ctx, "alice"); ds[0].Binding == nil || *ds[0].Binding != *b {
 		t.Errorf("listed binding: %+v", ds[0])
 	}
+	if d, err := s.Get(ctx, "alice", "px1"); err != nil || d.PixelID != "px1" || d.Sides != 20 || d.Binding == nil || *d.Binding != *b {
+		t.Errorf("get: %+v %v", d, err)
+	}
+	if _, err := s.Get(ctx, "bob", "px1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob gets alice's: %v", err)
+	}
 	if d, err := s.Bind(ctx, "alice", "px2", nil); err != nil || d.Binding != nil {
 		t.Errorf("unbind: %+v %v", d, err)
 	}
@@ -236,6 +242,9 @@ func TestStoreErrors(t *testing.T) {
 	}
 	if _, _, err := s.Owner(ctx, "p"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("owner: %v", err)
+	}
+	if _, err := s.Get(ctx, "a", "p"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("get: %v", err)
 	}
 }
 

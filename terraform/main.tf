@@ -23,7 +23,8 @@ provider "aws" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  name = "dice-service-${var.env}"
+  name               = "dice-service-${var.env}"
+  dice_client_secret = "auth-service/${var.env}/clients/dice-${var.env}"
   tags = {
     Project     = "dice-service"
     Environment = var.env
@@ -135,6 +136,12 @@ data "aws_iam_policy_document" "lambda" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.origin_verify.arn, data.aws_secretsmanager_secret.anu.arn]
   }
+  statement {
+    # The dice service's auth-service client, for lr:pixel-roll tokens (the
+    # Pixels forward). auth-service's bin/register-client fixes the path.
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.dice_client_secret}-??????"]
+  }
 }
 
 resource "aws_iam_role_policy" "lambda" {
@@ -159,7 +166,7 @@ resource "aws_lambda_function" "api" {
   runtime          = "provided.al2023"
   architectures    = ["arm64"]
   memory_size      = 512
-  timeout          = 10
+  timeout          = 20 # a Pixels forward: token (5 s) + lets-roll (12 s)
   # Anonymous rolling is public: this caps what a flood can cost.
   reserved_concurrent_executions = var.reserved_concurrency
 
@@ -174,6 +181,8 @@ resource "aws_lambda_function" "api" {
       ANU_SECRET_ID           = data.aws_secretsmanager_secret.anu.arn
       ANU_MONTHLY_CAP         = var.anu_monthly_cap
       FAIRNESS_BUCKET         = aws_s3_bucket.fairness.bucket
+      LETS_ROLL_URL           = var.lets_roll_url
+      DICE_CLIENT_SECRET_ID   = local.dice_client_secret
     }
   }
 

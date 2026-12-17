@@ -50,3 +50,9 @@ variable "alarm_email" {
   type        = string
   default     = ""
 }
+
+variable "lets_roll_url" {
+  description = "lets-roll's base URL, where bound Pixels rolls are forwarded. Empty: bound dice's rolls stay here."
+  type        = string
+  default     = ""
+}

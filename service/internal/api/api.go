@@ -14,6 +14,7 @@ import (
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521studios/dice-service/internal/forward"
 	"github.com/521studios/dice-service/internal/history"
 )
 
@@ -28,7 +29,8 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // whitespace; empty values are ignored; at least one must be set. Auth's
 // zero value takes anonymous rolls only. A nil anon doesn't throttle. A nil
 // pool rolls every die from crypto/rand. Nil stats 404s the fairness routes.
-func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, hk Hooks, pool *entropy.Pool, fair Recorder, stats Stats) (http.Handler, error) {
+// A nil fwd keeps bound dice's webhook rolls here, as unbound ones are.
+func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, hk Hooks, fwd Forwarder, pool *entropy.Pool, fair Recorder, stats Stats) (http.Handler, error) {
 	if pool == nil {
 		pool = entropy.NewPool(nil, "")
 	}
@@ -41,10 +43,10 @@ func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, hk
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, newServer(a, anon, h, dev, hk, pool, fair, stats).routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h, dev, hk, fwd, pool, fair, stats).routes()), nil
 }
 
-func newServer(a Auth, anon Limiter, h History, dev Devices, hk Hooks, pool *entropy.Pool, fair Recorder, stats Stats) *server {
+func newServer(a Auth, anon Limiter, h History, dev Devices, hk Hooks, fwd Forwarder, pool *entropy.Pool, fair Recorder, stats Stats) *server {
 	return &server{
 		src:          func(ctx context.Context) dice.Source { return pool.Draw(ctx) },
 		identify:     a.Identify,
@@ -56,6 +58,7 @@ func newServer(a Auth, anon Limiter, h History, dev Devices, hk Hooks, pool *ent
 		fairStats:    stats,
 		devices:      dev,
 		hooks:        hk,
+		forward:      fwd,
 	}
 }
 
@@ -105,6 +108,12 @@ type server struct {
 	fairStats    Stats
 	devices      Devices
 	hooks        Hooks
+	forward      Forwarder
+}
+
+// Forwarder sends a bound Pixel's phone-app roll on (forward.LetsRoll).
+type Forwarder interface {
+	Forward(ctx context.Context, gameID string, r forward.Roll) (forward.Outcome, error)
 }
 
 // caller identifies the request's caller, or writes the refusal: a 401 for a

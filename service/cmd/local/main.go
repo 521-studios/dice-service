@@ -44,7 +44,7 @@ func main() {
 	if dir != "" {
 		stats = dirStats(dir)
 	}
-	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, dev, hk, nil, nil, stats)
+	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, dev, hk, nil, nil, nil, stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

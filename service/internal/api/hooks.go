@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521studios/dice-service/internal/forward"
 	"github.com/521studios/dice-service/internal/hooks"
 )
 
@@ -161,6 +163,14 @@ func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: "this die is registered to someone else; its owner must release it first"})
 		return
 	}
+	seen := func() {
+		if err := s.devices.Seen(r.Context(), owner, id, p.Battery); err != nil {
+			log.Printf("webhook: %v", err)
+		}
+	}
+	if s.forward != nil && s.forwardBound(w, r, owner, id, sides, p, seen) {
+		return
+	}
 	req := rollRequest{
 		Expr:     "1d" + strconv.Itoa(sides),
 		Label:    "Pixel Roll",
@@ -168,8 +178,51 @@ func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a roll that went through marks the die seen.
 	if s.rollFor(r.Context(), w, fairness.PixelsAPI, owner, "pixels-app", req) {
-		if err := s.devices.Seen(r.Context(), owner, id, p.Battery); err != nil {
-			log.Printf("webhook: %v", err)
-		}
+		seen()
+	}
+}
+
+type forwardResponse struct {
+	Forwarded string `json:"forwarded"` // the app, or "unknown"
+}
+
+// forwardBound sends a bound die's face to its lets-roll game, which rolls
+// and counts it (521-architect #49). False means roll it here: the die isn't
+// bound, or lets-roll certainly didn't take it. When lets-roll may have taken
+// it (a timeout or a 5xx) nothing is recorded, so the face is never counted
+// twice, and the app still gets no 5xx.
+func (s *server) forwardBound(w http.ResponseWriter, r *http.Request, owner, id string, sides int, p pixelsRoll, seen func()) bool {
+	d, err := s.devices.Get(r.Context(), owner, id)
+	switch {
+	case errors.Is(err, devices.ErrNotFound): // released since Owner: no binding
+		return false
+	case err != nil:
+		log.Printf("webhook: %v", err)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
+		return true
+	case d.Binding == nil || d.Binding.App != "lets-roll":
+		return false
+	case d.Sides != sides:
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: fmt.Sprintf("device %s is a d%d", id, d.Sides)})
+		return true
+	}
+	out, err := s.forward.Forward(r.Context(), d.Binding.GameID, forward.Roll{
+		OnBehalfOf:  owner,
+		CharacterID: d.Binding.CharacterID,
+		Pixel:       forward.Pixel{DieType: "d" + strconv.Itoa(sides), FaceValue: p.FaceValue, PixelName: p.PixelName, BatteryLevel: p.Battery, DeviceID: id},
+	})
+	switch out {
+	case forward.Delivered:
+		seen()
+		writeJSON(w, http.StatusOK, forwardResponse{Forwarded: "lets-roll"})
+		return true
+	case forward.Unknown:
+		log.Printf("webhook: %v; not recorded, lets-roll may have it", err)
+		seen()
+		writeJSON(w, http.StatusAccepted, forwardResponse{Forwarded: "unknown"})
+		return true
+	default:
+		log.Printf("webhook: %v; kept here instead", err)
+		return false
 	}
 }
