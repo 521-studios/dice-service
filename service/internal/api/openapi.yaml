@@ -168,7 +168,7 @@ paths:
         "401": {description: A credential was sent and refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "The token lacks the scope: dice.write for a PAT, dice:roll for a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "429":
-          description: Too many anonymous rolls from this address (300 per 5 minutes). Sign in, or wait.
+          description: Too many anonymous rolls from this address (300 per 5 minutes), or the limit couldn't be checked just now. Sign in, or wait.
           headers: {Retry-After: {schema: {type: integer}}}
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "500": {description: Try again. Sign-in is briefly unavailable, or a signed-in roll couldn't be saved (its result is not returned)., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
@@ -202,7 +202,7 @@ paths:
         "400": {description: Bad limit or before, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.read, or a service token (they can't read history)", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
-        "500": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: "Try again with the same token: sign-in is briefly unavailable, or the history couldn't be read", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:
       summary: The newest fairness snapshot (all dice and sources)
