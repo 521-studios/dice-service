@@ -72,8 +72,12 @@ func main() {
 	// ponytail: one fixed limit for anonymous rolls; per-route or per-caller
 	// limits when a real table needs more.
 	db := dynamodb.NewFromConfig(awsCfg)
+	var stats api.Stats // nil: the fairness routes 404
+	if bucket := os.Getenv("FAIRNESS_BUCKET"); bucket != "" {
+		stats = fairness.NewReader(s3.NewFromConfig(awsCfg), bucket)
+	}
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()))
+	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

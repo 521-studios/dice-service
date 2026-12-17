@@ -27,8 +27,8 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
 // whitespace; empty values are ignored; at least one must be set. Auth's
 // zero value takes anonymous rolls only. A nil anon doesn't throttle. A nil
-// pool rolls every die from crypto/rand.
-func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder) (http.Handler, error) {
+// pool rolls every die from crypto/rand. Nil stats 404s the fairness routes.
+func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder, stats Stats) (http.Handler, error) {
 	if pool == nil {
 		pool = entropy.NewPool(nil, "")
 	}
@@ -41,10 +41,10 @@ func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.P
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, newServer(a, anon, h, pool, fair).routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h, pool, fair, stats).routes()), nil
 }
 
-func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder) *server {
+func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder, stats Stats) *server {
 	return &server{
 		src:          func(ctx context.Context) dice.Source { return pool.Draw(ctx) },
 		identify:     a.Identify,
@@ -53,6 +53,7 @@ func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorde
 		anon:         anon,
 		history:      h,
 		fair:         fair,
+		fairStats:    stats,
 	}
 }
 
@@ -99,6 +100,7 @@ type server struct {
 	anon         Limiter
 	history      History
 	fair         Recorder
+	fairStats    Stats
 }
 
 // caller identifies the request's caller, or writes the refusal: a 401 for a
@@ -146,6 +148,9 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/dice/roll", s.roll)
 	mux.HandleFunc("GET /api/dice/rolls", s.rolls)
+	mux.HandleFunc("GET /api/dice/fairness", s.fairnessLatest)
+	mux.HandleFunc("GET /api/dice/fairness/history", s.fairnessHistory)
+	mux.HandleFunc("GET /api/dice/fairness/{die}", s.fairnessDie)
 	mux.HandleFunc("GET /api/dice/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		if _, err := w.Write(openapi); err != nil {

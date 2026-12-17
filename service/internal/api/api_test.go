@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"github.com/521studios/dice-service/internal/fairness"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,7 +26,7 @@ func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.Res
 }
 
 func TestOriginGate(t *testing.T) {
-	h, err := New([]string{"current", "", "previous"}, Auth{}, nil, nil, nil, nil)
+	h, err := New([]string{"current", "", "previous"}, Auth{}, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,14 +53,14 @@ func TestOriginGate(t *testing.T) {
 
 func TestNewRefusesEmptySecret(t *testing.T) {
 	for _, in := range [][]string{nil, {""}, {"", ""}} {
-		if _, err := New(in, Auth{}, nil, nil, nil, nil); err == nil {
+		if _, err := New(in, Auth{}, nil, nil, nil, nil, nil); err == nil {
 			t.Errorf("New(%q) accepted an empty secret", in)
 		}
 	}
 }
 
 func TestHealthz(t *testing.T) {
-	h, _ := New([]string{"s"}, Auth{}, nil, nil, nil, nil)
+	h, _ := New([]string{"s"}, Auth{}, nil, nil, nil, nil, nil)
 	rec := do(t, h, "GET", "/api/dice/healthz", "s")
 	if rec.Code != 200 || rec.Body.String() != `{"ok":true}` || rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("%d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
@@ -75,14 +76,14 @@ func TestHealthz(t *testing.T) {
 func TestOriginSecretIsTrimmed(t *testing.T) {
 	// A secret saved with a trailing newline must still match the header
 	// CloudFront sends, which can't carry one.
-	h, err := New([]string{"abc123\n"}, Auth{}, nil, nil, nil, nil)
+	h, err := New([]string{"abc123\n"}, Auth{}, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rec := do(t, h, "GET", "/api/dice/healthz", "abc123"); rec.Code != 200 {
 		t.Errorf("trimmed secret: %d", rec.Code)
 	}
-	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil, nil, nil); err == nil {
+	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil, nil, nil, nil); err == nil {
 		t.Error("an all-whitespace secret was accepted")
 	}
 }
@@ -90,13 +91,16 @@ func TestOriginSecretIsTrimmed(t *testing.T) {
 // Every path and method in openapi.yaml is routed, and the served document
 // is the embedded one.
 func TestOpenAPIMatchesRoutes(t *testing.T) {
-	s := &server{identify: anonymous}
+	s := &server{identify: anonymous, fairStats: fakeStats{
+		fairness.LatestKey:  `{"date":"2026-12-16","dice":[{"die":"d20","source":"quantum"}]}`,
+		fairness.HistoryKey: `{"days":[]}`,
+	}}
 	var path string
 	n := 0
 	for _, line := range strings.Split(string(openapi), "\n") {
 		switch {
 		case strings.HasPrefix(line, "  /api/dice/"):
-			path = strings.TrimSuffix(strings.TrimSpace(line), ":")
+			path = strings.ReplaceAll(strings.TrimSuffix(strings.TrimSpace(line), ":"), "{die}", "d20")
 		case path != "" && (line == "    get:" || line == "    post:"):
 			n++
 			method := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(line), ":"))
@@ -107,8 +111,8 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 4 {
-		t.Errorf("found %d operations in openapi.yaml, want 4: update this test with the spec", n)
+	if n != 7 {
+		t.Errorf("found %d operations in openapi.yaml, want 7: update this test with the spec", n)
 	}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))
@@ -122,7 +126,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 // the two from Auth.
 func TestRouteRules(t *testing.T) {
 	roll, read := auth.Rules{PATScope: "dice.write"}, auth.Rules{PATScope: "dice.read"}
-	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{}, entropy.NewPool(nil, ""), nil)
+	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{}, entropy.NewPool(nil, ""), nil, nil)
 	if s.rollRules.PATScope != "dice.write" || s.historyRules.PATScope != "dice.read" {
 		t.Fatalf("newServer rules: roll %+v, history %+v", s.rollRules, s.historyRules)
 	}

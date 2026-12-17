@@ -124,7 +124,7 @@ data "aws_iam_policy_document" "lambda" {
     resources = [aws_dynamodb_table.dice.arn]
   }
   statement {
-    actions   = ["s3:PutObject"]
+    actions   = ["s3:PutObject", "s3:GetObject"] # GetObject: the API and the job's history.json
     resources = ["${aws_s3_bucket.fairness.arn}/fairness/*"]
   }
   statement {
@@ -173,6 +173,7 @@ resource "aws_lambda_function" "api" {
       USER_AUDIENCES          = join(",", var.user_audiences)
       ANU_SECRET_ID           = data.aws_secretsmanager_secret.anu.arn
       ANU_MONTHLY_CAP         = var.anu_monthly_cap
+      FAIRNESS_BUCKET         = aws_s3_bucket.fairness.bucket # GET /api/dice/fairness…
     }
   }
 
