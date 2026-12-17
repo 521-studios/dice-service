@@ -503,6 +503,9 @@ func TestReaderErrors(t *testing.T) {
 // request's ctx has no deadline.
 func TestReaderFetchTimeout(t *testing.T) {
 	r := NewReader(&fakeS3{hang: true}, "b")
+	if r.timeout != fetchTimeout || fetchTimeout <= 0 || fetchTimeout > 10*time.Second {
+		t.Fatalf("default fetch timeout %v", r.timeout)
+	}
 	r.timeout = 20 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { _, err := r.Get(context.Background(), LatestKey); done <- err }()
@@ -511,7 +514,7 @@ func TestReaderFetchTimeout(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("hung fetch: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Second): // well under fetchTimeout, so r.timeout must be what's used
 		t.Fatal("a hung fetch wasn't bounded")
 	}
 }
