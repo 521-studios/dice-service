@@ -17,6 +17,7 @@ import (
 	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
+	"github.com/521studios/dice-service/internal/hooks"
 	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
@@ -81,7 +82,7 @@ func main() {
 		stats = r
 	}
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
+	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

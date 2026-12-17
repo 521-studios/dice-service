@@ -28,7 +28,7 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // whitespace; empty values are ignored; at least one must be set. Auth's
 // zero value takes anonymous rolls only. A nil anon doesn't throttle. A nil
 // pool rolls every die from crypto/rand. Nil stats 404s the fairness routes.
-func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, pool *entropy.Pool, fair Recorder, stats Stats) (http.Handler, error) {
+func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, hk Hooks, pool *entropy.Pool, fair Recorder, stats Stats) (http.Handler, error) {
 	if pool == nil {
 		pool = entropy.NewPool(nil, "")
 	}
@@ -41,10 +41,10 @@ func New(originVerify []string, a Auth, anon Limiter, h History, dev Devices, po
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, newServer(a, anon, h, dev, pool, fair, stats).routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h, dev, hk, pool, fair, stats).routes()), nil
 }
 
-func newServer(a Auth, anon Limiter, h History, dev Devices, pool *entropy.Pool, fair Recorder, stats Stats) *server {
+func newServer(a Auth, anon Limiter, h History, dev Devices, hk Hooks, pool *entropy.Pool, fair Recorder, stats Stats) *server {
 	return &server{
 		src:          func(ctx context.Context) dice.Source { return pool.Draw(ctx) },
 		identify:     a.Identify,
@@ -55,6 +55,7 @@ func newServer(a Auth, anon Limiter, h History, dev Devices, pool *entropy.Pool,
 		fair:         fair,
 		fairStats:    stats,
 		devices:      dev,
+		hooks:        hk,
 	}
 }
 
@@ -103,6 +104,7 @@ type server struct {
 	fair         Recorder
 	fairStats    Stats
 	devices      Devices
+	hooks        Hooks
 }
 
 // caller identifies the request's caller, or writes the refusal: a 401 for a
@@ -155,6 +157,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/dice/devices", s.listDevices)
 	mux.HandleFunc("PATCH /api/dice/devices/{pixel_id}", s.renameDevice)
 	mux.HandleFunc("DELETE /api/dice/devices/{pixel_id}", s.deleteDevice)
+	mux.HandleFunc("POST /api/dice/hook", s.mintHook)
+	mux.HandleFunc("GET /api/dice/hook", s.getHook)
+	mux.HandleFunc("DELETE /api/dice/hook", s.revokeHook)
+	mux.HandleFunc("POST "+WebhookPath+"{hook_token}", s.pixelsWebhook)
 	mux.HandleFunc("GET /api/dice/fairness", s.fairnessLatest)
 	mux.HandleFunc("GET /api/dice/fairness/history", s.fairnessHistory)
 	mux.HandleFunc("GET /api/dice/fairness/{die}", s.fairnessDie)

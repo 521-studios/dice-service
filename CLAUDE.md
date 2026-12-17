@@ -10,7 +10,8 @@ service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.y
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot, history.json series + exports, FAIRNESS_ALARM; read.go serves them to the public GET /api/dice/fairness… routes (5-min instance cache)
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
-service/internal/devices Pixels registry: DEVICE#<pixel_id>/DEVICE (owner, sides; the lock a roll's device_id is checked against) + USER#<sub>/DEVICE#<pixel_id>, written in one transaction
+service/internal/devices Pixels registry: DEVICE#<pixel_id>/DEVICE (owner, sides; the lock a roll's device_id is checked against) + USER#<sub>/DEVICE#<pixel_id>, written in one transaction; Seen (last_seen, battery) from the webhook
+service/internal/hooks   Pixels app webhook tokens: HOOK#<sha256>/HOOK (owner) + USER#<sub>/HOOK (hash, created_at); the token is never stored
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
@@ -30,6 +31,7 @@ docs/                    build-your-own-client.md, rotate-origin-verify.md, fair
 
 ## Callers
 - `auth.Identify` reads at most one credential; a refused one is a 401, never anonymous. Users: `OIDC_ISSUER` + `USER_AUDIENCES` (SPA client ids). Services: `SVC_OIDC_ISSUER` (default `OIDC_ISSUER`), aud `dice-<env>-svc`, scope `dice:roll`, ≤5 min (plus 30 s clock skew). PATs: aud `dice-<env>-api`, `dice.write` to roll, `dice.read` for history. They're verified against `OIDC_ISSUER`, so they work only where that's auth-service (staging now; production after the cut-over).
+- The Pixels app webhook (`/api/dice/pixels/webhook/<token>`) has no Authorization: the path token is the credential (`hooks.Store`, looked up by hash). Its rolls are the owner's, `via: pixels-app`, counted as `pixels-api`; an unregistered Pixel is claimed on its first roll (architect-approved; someone else's is a 409).
 - `on_behalf_of` is honoured only from a service token (the dice:roll registration is the trust boundary); anything else is a 400.
 - Anonymous rolls are throttled per `X-Viewer-Ip` (trusted only behind the origin gate): 300 per 5 min, failing closed.
 - Attributed rolls are returned only after they're saved to history; a failed save is a 500 with no result. Never send 502/503/504: lets-roll's CloudFront replaces them with its HTML maintenance page.

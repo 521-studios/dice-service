@@ -19,6 +19,7 @@ import (
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
+	"github.com/521studios/dice-service/internal/hooks"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 )
@@ -29,20 +30,21 @@ func main() {
 	ctx := context.Background()
 	var hist api.History
 	var dev api.Devices
+	var hk api.Hooks
 	if table := os.Getenv("TABLE"); table != "" {
 		cfg, err := config.LoadDefaultConfig(ctx)
 		if err != nil {
 			log.Fatalf("startup: aws config: %v", err)
 		}
 		db := dynamodb.NewFromConfig(cfg)
-		hist, dev = &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}
+		hist, dev, hk = &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}
 	}
 	var stats api.Stats
 	dir := os.Getenv("FAIRNESS_DIR")
 	if dir != "" {
 		stats = dirStats(dir)
 	}
-	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, dev, nil, nil, stats)
+	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, dev, hk, nil, nil, stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
