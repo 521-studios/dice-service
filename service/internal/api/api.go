@@ -2,10 +2,17 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
+	_ "embed"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
+
+	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/history"
 )
 
 // OriginVerifyHeader carries the shared secret CloudFront adds to every
@@ -16,8 +23,9 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // New returns the deployed handler behind the origin gate. originVerify holds
 // every accepted value: the secret's AWSCURRENT and, during a rotation, its
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
-// whitespace; empty values are ignored; at least one must be set.
-func New(originVerify []string) (http.Handler, error) {
+// whitespace; empty values are ignored; at least one must be set. Auth's
+// zero value takes anonymous rolls only. A nil anon doesn't throttle.
+func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, error) {
 	var accepted [][]byte
 	for _, v := range originVerify {
 		if v = strings.TrimSpace(v); v != "" {
@@ -27,11 +35,85 @@ func New(originVerify []string) (http.Handler, error) {
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h).routes()), nil
 }
 
-func routes() http.Handler {
+func newServer(a Auth, anon Limiter, h History) *server {
+	return &server{
+		src:          func() dice.Source { return dice.CryptoSource },
+		identify:     a.Identify,
+		rollRules:    a.RollRules,
+		historyRules: a.HistoryRules,
+		anon:         anon,
+		history:      h,
+	}
+}
+
+//go:embed openapi.yaml
+var openapi []byte
+
+// ViewerIPHeader is set by a CloudFront Function to the viewer's address.
+// It's trusted only because the origin gate runs first.
+const ViewerIPHeader = "X-Viewer-Ip"
+
+// Limiter throttles anonymous rolls per viewer IP; throttle.Throttle is one.
+type Limiter interface {
+	Allow(ctx context.Context, ip string) (bool, error)
+}
+
+// History stores signed-in users' rolls; history.Store is one.
+type History interface {
+	Put(ctx context.Context, sub string, rec history.Record) error
+	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
+}
+
+// Auth says whose tokens the service accepts. RollRules carries the PAT
+// scope for rolling (dice.write), HistoryRules the one for reading
+// (dice.read).
+type Auth struct {
+	auth.Identifier
+	RollRules    auth.Rules
+	HistoryRules auth.Rules
+}
+
+// server holds what the handlers share. src and identify are funcs so tests
+// can script faces and callers per request.
+type server struct {
+	src          func() dice.Source
+	identify     func(*http.Request, auth.Rules) (auth.Caller, error)
+	rollRules    auth.Rules
+	historyRules auth.Rules
+	anon         Limiter
+	history      History
+}
+
+// caller identifies the request's caller, or writes the refusal: a 401 for a
+// credential that failed, a 503 when the issuer couldn't be reached.
+func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules) (auth.Caller, bool) {
+	c, err := s.identify(r, rules)
+	switch {
+	case errors.Is(err, auth.ErrUnavailable):
+		log.Printf("auth: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "sign-in is unavailable; try again shortly"})
+		return c, false
+	case err != nil:
+		log.Printf("auth: %v", err)
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+		return c, false
+	}
+	return c, true
+}
+
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/dice/roll", s.roll)
+	mux.HandleFunc("GET /api/dice/rolls", s.rolls)
+	mux.HandleFunc("GET /api/dice/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		if _, err := w.Write(openapi); err != nil {
+			log.Printf("openapi: write: %v", err)
+		}
+	})
 	mux.HandleFunc("GET /api/dice/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

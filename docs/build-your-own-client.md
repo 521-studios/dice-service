@@ -1,0 +1,58 @@
+# Build your own dice client
+
+The dice service rolls for anyone. This page covers what you need to call it from a script, a bot or an app. The full contract is `GET /api/dice/openapi.yaml` (source: `service/internal/api/openapi.yaml`).
+
+## Roll
+
+No account needed:
+
+```bash
+curl -s https://<521 host>/api/dice/roll -H 'Content-Type: application/json' \
+  -d '{"expr":"2d6+3","label":"Damage"}'
+```
+
+```json
+{"label":"Damage","total":12,"sections":[{"formula":"2d6","value":9,"tally":[5,4]},{"formula":"3","value":3,"sign":"+"}],"source":"csprng","roll_id":"01J…"}
+```
+
+Notation is DiceBag's, with dice up to d1000:
+
+| Option | Meaning | Example |
+|---|---|---|
+| `e` / `eN` | explode on max / on N or more | `1d6e` |
+| `dN` | drop the N lowest | `4d6d1` |
+| `dhN` | drop the N highest | `4d6dh1` |
+| `kN` / `klN` | keep the N highest / lowest | `2d20k1`, `2d20kl1` |
+| `rN` | reroll N or less | `2d6r1` |
+| `tN` | count faces of N or more | `6d10t8` |
+
+`+ - * /` work left to right; `/` rounds down. For several sections in one roll (an attack and its damage), advantage, and crit and fumble ranges, send `structured` instead of `expr`, in the same shape Let's Roll uses (see the spec).
+
+## Errors
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 400 | Bad notation or request. `pos` is the character offset of the problem, and `formula` is the section index for a structured roll. | Show the `error` to the user, with the position marked. |
+| 401 | You sent a credential and it was refused (expired, wrong audience). We never fall back to anonymous. | Get a fresh token, or send none. |
+| 429 | Over the anonymous limit: 300 rolls per 5 minutes per address. | Wait for `Retry-After`, or sign in. |
+| 503 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept). | Retry; keep your token. |
+
+## Signed-in rolls and history
+
+Send a 521 sign-in token as `Authorization: Bearer <token>` (or `X-Access-Token`). The roll is kept in your history for 90 days:
+
+```bash
+curl -s 'https://<521 host>/api/dice/rolls?limit=20' -H "Authorization: Bearer $TOKEN"
+```
+
+This returns `{"rolls":[{"roll_id","at","result"}…],"next":"…"}`, newest first. Pass `next` as `?before=` for the next page. A page can come back short and still have a `next`, so keep going until `next` is absent.
+
+## Backends rolling for users
+
+A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client.
+
+## Coming
+
+- Personal API tokens (`dice.write` to roll, `dice.read` for history), which you'll mint from your account.
+- Registering physical dice (Pixels) and rolling into a Let's Roll game.
+- `source: quantum` rolls from the ANU entropy pool, and public fairness stats at `/api/dice/fairness`.

@@ -10,8 +10,12 @@ import (
 	"time"
 
 	"github.com/521studios/dice-service/internal/api"
+	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/history"
+	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
@@ -49,9 +53,61 @@ func main() {
 			originVerify = append(originVerify, *sec.SecretString)
 		}
 	}
-	h, err := api.New(originVerify)
+	table := os.Getenv("TABLE")
+	if table == "" {
+		log.Fatal("startup: TABLE is required")
+	}
+	// ponytail: one fixed limit for anonymous rolls; per-route or per-caller
+	// limits when a real table needs more.
+	db := dynamodb.NewFromConfig(awsCfg)
+	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
+	h, err := api.New(originVerify, authFromEnv(ctx), anon, &history.Store{DB: db, Table: table})
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
 	lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
+}
+
+// authFromEnv builds the token rules. OIDC_ISSUER signs SPA tokens and
+// SVC_OIDC_ISSUER (default OIDC_ISSUER) signs service tokens: they differ in
+// production until the auth cut-over. USER_AUDIENCES lists the 521 SPA client
+// ids. PATs stay off until epic 8l2c defines them. With no issuer, only
+// anonymous rolls are accepted.
+func authFromEnv(ctx context.Context) api.Auth {
+	env := os.Getenv("ENV")
+	issuer := os.Getenv("OIDC_ISSUER")
+	svcIssuer := os.Getenv("SVC_OIDC_ISSUER")
+	if svcIssuer == "" {
+		svcIssuer = issuer
+	}
+	verifier := func(iss string) *auth.Verifier {
+		if iss == "" {
+			return nil
+		}
+		v, err := auth.NewVerifier(ctx, auth.Config{Issuer: iss})
+		if err != nil {
+			log.Fatalf("startup: verifier for %s: %v", iss, err)
+		}
+		return v
+	}
+	var users []string
+	for _, a := range strings.Split(os.Getenv("USER_AUDIENCES"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			users = append(users, a)
+		}
+	}
+	id := auth.Identifier{Users: verifier(issuer)}
+	id.Services = id.Users // same issuer: one discovery and JWKS cache, not two
+	if svcIssuer != issuer {
+		id.Services = verifier(svcIssuer)
+	}
+	return api.Auth{
+		Identifier: id,
+		RollRules: auth.Rules{
+			UserAudiences:   users,
+			ServiceAudience: "dice-" + env + "-svc",
+			ServiceScope:    "dice:roll",
+		},
+		HistoryRules: auth.Rules{UserAudiences: users},
+	}
 }

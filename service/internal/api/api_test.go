@@ -1,9 +1,14 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/dice"
 )
 
 func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.ResponseRecorder {
@@ -18,7 +23,7 @@ func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.Res
 }
 
 func TestOriginGate(t *testing.T) {
-	h, err := New([]string{"current", "", "previous"})
+	h, err := New([]string{"current", "", "previous"}, Auth{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,14 +50,14 @@ func TestOriginGate(t *testing.T) {
 
 func TestNewRefusesEmptySecret(t *testing.T) {
 	for _, in := range [][]string{nil, {""}, {"", ""}} {
-		if _, err := New(in); err == nil {
+		if _, err := New(in, Auth{}, nil, nil); err == nil {
 			t.Errorf("New(%q) accepted an empty secret", in)
 		}
 	}
 }
 
 func TestHealthz(t *testing.T) {
-	h, _ := New([]string{"s"})
+	h, _ := New([]string{"s"}, Auth{}, nil, nil)
 	rec := do(t, h, "GET", "/api/dice/healthz", "s")
 	if rec.Code != 200 || rec.Body.String() != `{"ok":true}` || rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("%d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
@@ -68,14 +73,81 @@ func TestHealthz(t *testing.T) {
 func TestOriginSecretIsTrimmed(t *testing.T) {
 	// A secret saved with a trailing newline must still match the header
 	// CloudFront sends, which can't carry one.
-	h, err := New([]string{"abc123\n"})
+	h, err := New([]string{"abc123\n"}, Auth{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rec := do(t, h, "GET", "/api/dice/healthz", "abc123"); rec.Code != 200 {
 		t.Errorf("trimmed secret: %d", rec.Code)
 	}
-	if _, err := New([]string{" \n", ""}); err == nil {
+	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil); err == nil {
 		t.Error("an all-whitespace secret was accepted")
+	}
+}
+
+// Every path and method in openapi.yaml is routed, and the served document
+// is the embedded one.
+func TestOpenAPIMatchesRoutes(t *testing.T) {
+	s := &server{identify: anonymous}
+	var path string
+	n := 0
+	for _, line := range strings.Split(string(openapi), "\n") {
+		switch {
+		case strings.HasPrefix(line, "  /api/dice/"):
+			path = strings.TrimSuffix(strings.TrimSpace(line), ":")
+		case path != "" && (line == "    get:" || line == "    post:"):
+			n++
+			method := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(line), ":"))
+			rec := httptest.NewRecorder()
+			s.routes().ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader("{}")))
+			if rec.Code == 404 || rec.Code == 405 {
+				t.Errorf("%s %s is in openapi.yaml but not routed (%d)", method, path, rec.Code)
+			}
+		}
+	}
+	if n != 4 {
+		t.Errorf("found %d operations in openapi.yaml, want 4: update this test with the spec", n)
+	}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))
+	if rec.Body.String() != string(openapi) || rec.Header().Get("Content-Type") != "application/yaml" {
+		t.Errorf("served spec: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+// Each route identifies its caller with its own rules (a PAT's scope
+// differs: dice.write to roll, dice.read for history), and newServer wires
+// the two from Auth.
+func TestRouteRules(t *testing.T) {
+	roll, read := auth.Rules{PATScope: "dice.write"}, auth.Rules{PATScope: "dice.read"}
+	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{})
+	if s.rollRules.PATScope != "dice.write" || s.historyRules.PATScope != "dice.read" {
+		t.Fatalf("newServer rules: roll %+v, history %+v", s.rollRules, s.historyRules)
+	}
+	var got []string
+	s.identify = func(_ *http.Request, r auth.Rules) (auth.Caller, error) {
+		got = append(got, r.PATScope)
+		return auth.Caller{Kind: auth.User, Sub: "u1"}, nil
+	}
+	s.src = func() dice.Source { return &dice.Scripted{Faces: []int{1}} }
+	serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
+	serve(s, "GET", "/api/dice/rolls", "")
+	if strings.Join(got, ",") != "dice.write,dice.read" {
+		t.Errorf("rules used: %v, want roll then read", got)
+	}
+}
+
+// An issuer outage is a 503 to retry on both authed routes, not a 401 that
+// tells the client to drop its token.
+func TestIssuerDownIs503(t *testing.T) {
+	down := func(*http.Request, auth.Rules) (auth.Caller, error) {
+		return auth.Caller{}, fmt.Errorf("%w: jwks: dial tcp: connection refused", auth.ErrUnavailable)
+	}
+	s := &server{identify: down, history: &fakeHistory{}}
+	for _, req := range [][3]string{{"POST", "/api/dice/roll", `{"expr":"1d6"}`}, {"GET", "/api/dice/rolls", ""}} {
+		rec := serve(s, req[0], req[1], req[2])
+		if rec.Code != 503 || strings.Contains(rec.Body.String(), "dial") {
+			t.Errorf("%s %s: %d %s", req[0], req[1], rec.Code, rec.Body)
+		}
 	}
 }

@@ -34,7 +34,8 @@ locals {
 
 # ─── DynamoDB: single table ──────────────────────────────────────────────────
 # USER#<sub>/ROLL#<ulid> (90-day ttl), STATS#…/DAY#…, SEQ#… (35-day ttl),
-# DEVICE#…, ENTROPY_LEASE. TTL deletion is lazy, so reads still check expiry.
+# DEVICE#…, ENTROPY_LEASE, THROTTLE#ip#<ip>/W#<window> (expiring). TTL
+# deletion is lazy, so reads still check expiry.
 resource "aws_dynamodb_table" "dice" {
   name                        = local.name
   billing_mode                = "PAY_PER_REQUEST"
@@ -150,6 +151,9 @@ resource "aws_lambda_function" "api" {
       ENV                     = var.env
       TABLE                   = aws_dynamodb_table.dice.name
       ORIGIN_VERIFY_SECRET_ID = aws_secretsmanager_secret.origin_verify.arn
+      OIDC_ISSUER             = var.oidc_issuer
+      SVC_OIDC_ISSUER         = var.svc_oidc_issuer
+      USER_AUDIENCES          = join(",", var.user_audiences)
     }
   }
 
