@@ -55,6 +55,7 @@ type fakeS3 struct {
 	gets    int
 	getErr  error
 	badBody bool
+	hang    bool // block until the ctx ends
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -71,11 +72,14 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	return &s3.PutObjectOutput{}, nil
 }
 
-func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+func (f *fakeS3) GetObject(ctx context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	f.gets++
 	switch {
 	case f.getErr != nil:
 		return nil, f.getErr
+	case f.hang:
+		<-ctx.Done()
+		return nil, ctx.Err()
 	case f.badBody:
 		return &s3.GetObjectOutput{Body: io.NopCloser(iotest.ErrReader(errors.New("reset")))}, nil
 	}
@@ -493,4 +497,21 @@ func TestReaderErrors(t *testing.T) {
 		t.Errorf("cancelled while waiting: %v", err)
 	}
 	r.cache <- held
+}
+
+// A hung S3 read gives up at the reader's own timeout, even when the
+// request's ctx has no deadline.
+func TestReaderFetchTimeout(t *testing.T) {
+	r := NewReader(&fakeS3{hang: true}, "b")
+	r.timeout = 20 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { _, err := r.Get(context.Background(), LatestKey); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("hung fetch: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a hung fetch wasn't bounded")
+	}
 }

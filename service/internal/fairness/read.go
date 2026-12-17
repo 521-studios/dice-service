@@ -48,10 +48,11 @@ type BlobReader interface {
 // lock. ponytail: a fetch holds the slot, so concurrent misses on one
 // instance wait for it; Lambda gives each instance one request at a time.
 type Reader struct {
-	s3     BlobReader
-	bucket string
-	now    func() time.Time
-	cache  chan map[string]cached
+	s3      BlobReader
+	bucket  string
+	now     func() time.Time
+	timeout time.Duration // per fetch
+	cache   chan map[string]cached
 }
 
 type cached struct {
@@ -66,7 +67,7 @@ const fetchTimeout = 3 * time.Second
 
 // NewReader returns a reader of bucket's fairness/ objects.
 func NewReader(s3 BlobReader, bucket string) *Reader {
-	r := &Reader{s3: s3, bucket: bucket, now: time.Now, cache: make(chan map[string]cached, 1)}
+	r := &Reader{s3: s3, bucket: bucket, now: time.Now, timeout: fetchTimeout, cache: make(chan map[string]cached, 1)}
 	r.cache <- map[string]cached{}
 	return r
 }
@@ -85,7 +86,7 @@ func (r *Reader) Get(ctx context.Context, key string) ([]byte, error) {
 		return hit.body, nil
 	}
 	// A hung read holds the slot for every request on this instance: bound it.
-	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	fetchCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	body, err := getObject(fetchCtx, r.s3, r.bucket, "fairness/"+key)
 	if err != nil {
