@@ -80,9 +80,8 @@ func sourceLabel(rng, physical int) string {
 
 func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	// A bad credential is a 401 even with a bad body: never answer as anonymous.
-	caller, err := s.identify(r)
-	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+	caller, ok := s.caller(w, r, s.rollRules)
+	if !ok {
 		return
 	}
 	if caller.Kind == auth.Anonymous && s.anon != nil {
@@ -120,6 +119,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var de *dice.Error
 		if !errors.As(err, &de) {
+			log.Printf("roll: %v", err)
 			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "roll failed"})
 			return
 		}
@@ -141,6 +141,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := json.Marshal(resp)
 	if err != nil {
+		log.Printf("roll: marshal: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "roll failed"})
 		return
 	}
@@ -155,7 +156,9 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(append(body, '\n'))
+	if _, err := w.Write(append(body, '\n')); err != nil {
+		log.Printf("roll: write: %v", err)
+	}
 }
 
 // attribute says whose history a roll belongs in: the signed-in user, or the
@@ -176,5 +179,7 @@ func attribute(c auth.Caller, onBehalfOf string) (owner, via string) {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("write response: %v", err)
+	}
 }

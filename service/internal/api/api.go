@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	_ "embed"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -34,14 +35,18 @@ func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, 
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	s := &server{
-		src:            func() dice.Source { return dice.CryptoSource },
-		identify:       func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.RollRules) },
-		identifyReader: func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.HistoryRules) },
-		anon:           anon,
-		history:        h,
+	return requireOrigin(accepted, newServer(a, anon, h).routes()), nil
+}
+
+func newServer(a Auth, anon Limiter, h History) *server {
+	return &server{
+		src:          func() dice.Source { return dice.CryptoSource },
+		identify:     a.Identify,
+		rollRules:    a.RollRules,
+		historyRules: a.HistoryRules,
+		anon:         anon,
+		history:      h,
 	}
-	return requireOrigin(accepted, s.routes()), nil
 }
 
 //go:embed openapi.yaml
@@ -74,11 +79,28 @@ type Auth struct {
 // server holds what the handlers share. src and identify are funcs so tests
 // can script faces and callers per request.
 type server struct {
-	src            func() dice.Source
-	identify       func(*http.Request) (auth.Caller, error)
-	identifyReader func(*http.Request) (auth.Caller, error)
-	anon           Limiter
-	history        History
+	src          func() dice.Source
+	identify     func(*http.Request, auth.Rules) (auth.Caller, error)
+	rollRules    auth.Rules
+	historyRules auth.Rules
+	anon         Limiter
+	history      History
+}
+
+// caller identifies the request's caller, or writes the refusal: a 401 for a
+// credential that failed, a 503 when the issuer couldn't be reached.
+func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules) (auth.Caller, bool) {
+	c, err := s.identify(r, rules)
+	switch {
+	case errors.Is(err, auth.ErrUnavailable):
+		log.Printf("auth: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "sign-in is unavailable; try again shortly"})
+		return c, false
+	case err != nil:
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+		return c, false
+	}
+	return c, true
 }
 
 func (s *server) routes() http.Handler {
@@ -87,7 +109,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/dice/rolls", s.rolls)
 	mux.HandleFunc("GET /api/dice/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = w.Write(openapi)
+		if _, err := w.Write(openapi); err != nil {
+			log.Printf("openapi: write: %v", err)
+		}
 	})
 	mux.HandleFunc("GET /api/dice/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

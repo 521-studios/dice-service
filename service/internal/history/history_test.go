@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// fake keeps rows per pk and answers Query the way DynamoDB does: sk
-// descending, after ExclusiveStartKey, Limit rows read, then the ttl filter.
+// fake keeps rows per pk and answers Query the way DynamoDB does: sk order
+// per ScanIndexForward, after ExclusiveStartKey, Limit rows read, then the
+// filter. It honours only the exact condition and filter the store relies on,
+// so a changed expression stops being enforced and the tests fail.
 type fake struct {
 	rows map[string]map[string]map[string]types.AttributeValue
 	err  error
@@ -35,7 +38,7 @@ func (f *fake) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*
 	if f.rows[pk] == nil {
 		f.rows[pk] = map[string]map[string]types.AttributeValue{}
 	}
-	if _, dup := f.rows[pk][sk]; dup {
+	if _, dup := f.rows[pk][sk]; dup && aws.ToString(in.ConditionExpression) == "attribute_not_exists(pk)" {
 		return nil, &types.ConditionalCheckFailedException{}
 	}
 	f.rows[pk][sk] = in.Item
@@ -52,10 +55,14 @@ func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dyna
 	for sk := range f.rows[pk] {
 		sks = append(sks, sk)
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(sks)))
+	desc := !aws.ToBool(in.ScanIndexForward)
+	sort.Strings(sks)
+	if desc {
+		slices.Reverse(sks)
+	}
 	if in.ExclusiveStartKey != nil {
 		start := s(in.ExclusiveStartKey["sk"])
-		i := sort.Search(len(sks), func(i int) bool { return sks[i] < start })
+		i := slices.Index(sks, start) + 1
 		sks = sks[i:]
 	}
 	out := &dynamodb.QueryOutput{}
@@ -65,7 +72,8 @@ func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dyna
 		out.LastEvaluatedKey = map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}, "sk": &types.AttributeValueMemberS{Value: read[len(read)-1]}}
 	}
 	for _, sk := range read {
-		if it := f.rows[pk][sk]; n(it["ttl"]) > now {
+		filtered := aws.ToString(in.FilterExpression) == "#ttl > :now" && in.ExpressionAttributeNames["#ttl"] == "ttl"
+		if it := f.rows[pk][sk]; !filtered || n(it["ttl"]) > now {
 			out.Items = append(out.Items, it)
 		}
 	}

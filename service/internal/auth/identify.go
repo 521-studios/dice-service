@@ -67,7 +67,7 @@ func (id Identifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 	}
 	tok, err := id.Users.verify(r.Context(), user, "")
 	if err != nil {
-		return Caller{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return Caller{}, refused(err)
 	}
 	aud := tok.Audience()
 	switch {
@@ -99,7 +99,16 @@ func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (
 		err = fmt.Errorf("service token lacks scope %q", rules.ServiceScope)
 	}
 	if err != nil {
-		return Caller{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		return Caller{}, refused(err)
 	}
 	return Caller{Kind: Service, Sub: tok.Subject()}, nil
+}
+
+// refused is a 401 for a credential that failed its checks. An outage is
+// passed through as ErrUnavailable: the credential was never judged.
+func refused(err error) error {
+	if errors.Is(err, ErrUnavailable) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrUnauthorized, err)
 }

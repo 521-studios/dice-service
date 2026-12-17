@@ -50,6 +50,7 @@ func TestIdentify(t *testing.T) {
 		{"service token as a bearer", map[string]string{"Authorization": "Bearer " + svc}, ""},
 		{"user token as a service token", map[string]string{ServiceTokenHeader: spa}, ""},
 		{"service token without the scope", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "eb:pull", 5*time.Minute)}, ""},
+		{"service token with no exp", map[string]string{ServiceTokenHeader: tp.mintNoExp(t, "dice-test-svc")}, ""},
 		{"service token living too long", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "dice:roll", time.Hour)}, ""},
 		{"two credentials", map[string]string{ServiceTokenHeader: svc, "Authorization": "Bearer " + spa}, ""},
 	} {
@@ -126,6 +127,33 @@ func TestIdentifySplitIssuers(t *testing.T) {
 		r.Header.Set(tc.header, tc.tok)
 		if _, err := id.Identify(r, rules); (err == nil) != tc.ok {
 			t.Errorf("%s: err %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+}
+
+// An issuer that can't be reached isn't a verdict on the credential: it's
+// ErrUnavailable (a 503), never ErrUnauthorized, for both kinds of token.
+func TestIdentifyIssuerDown(t *testing.T) {
+	tp := newTestProvider(t)
+	defer tp.close()
+	tp.down.Store(true) // discovery 503s, at startup and on every retry
+	v := tp.verifier(t)
+	id := Identifier{Users: v, Services: v}
+	rules := Rules{UserAudiences: []string{"lets-roll-web"}, ServiceAudience: "dice-test-svc", ServiceScope: "dice:roll"}
+	mint := func(aud, scope string) string {
+		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			return b.Audience([]string{aud}).Claim("scope", scope).Expiration(time.Now().Add(time.Minute))
+		})
+	}
+	for name, h := range map[string][2]string{
+		"user":    {"Authorization", "Bearer " + mint("lets-roll-web", "")},
+		"service": {ServiceTokenHeader, mint("dice-test-svc", "dice:roll")},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set(h[0], h[1])
+		_, err := id.Identify(r, rules)
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
+			t.Errorf("%s: %v, want ErrUnavailable only", name, err)
 		}
 	}
 }

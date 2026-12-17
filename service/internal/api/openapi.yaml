@@ -137,7 +137,7 @@ paths:
           description: Too many anonymous rolls from this address (300 per 5 minutes). Sign in, or wait.
           headers: {Retry-After: {schema: {type: integer}}}
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
-        "503": {description: Try again. For a signed-in roll, the result is not returned unless it was saved., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Try again. Sign-in is briefly unavailable, or a signed-in roll couldn't be saved (its result is not returned)., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/rolls:
     get:
       summary: Your roll history, newest first (90 days)
@@ -168,6 +168,7 @@ paths:
         "400": {description: Bad limit or before, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "403": {description: Service tokens can't read history, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/openapi.yaml:
     get:
       summary: This document

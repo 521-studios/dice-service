@@ -24,22 +24,11 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
-type ctxKey string
-
-const (
-	subjectKey  ctxKey = "oidc.subject"
-	tokenKey    ctxKey = "oidc.token"
-	rawTokenKey ctxKey = "oidc.raw"
-)
-
 // Config configures a Verifier.
 type Config struct {
 	// Issuer is the OIDC issuer, e.g. https://lets-roll.staging.521studios.com.
 	// It is both the discovery base and the expected `iss` claim.
 	Issuer string
-	// Audience, when non-empty, is the required `aud` claim (the SPA client_id,
-	// e.g. encounter-builder-web). Empty accepts any audience.
-	Audience string
 	// JWKSURL overrides discovery (mainly for tests). Empty = discover from Issuer.
 	JWKSURL string
 	// HTTPClient is used for discovery + JWKS fetch. nil = http.DefaultClient.
@@ -55,7 +44,6 @@ type Config struct {
 // rather than waiting out the holder's fetch (and sync.Once can't retry).
 type Verifier struct {
 	issuer     string
-	audience   string
 	httpClient *http.Client
 	cache      *jwk.Cache
 	sem        chan struct{}
@@ -76,9 +64,6 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("auth: Issuer is required")
 	}
-	if cfg.Audience == "" {
-		slog.Warn("auth: no Audience configured — access tokens for any client will be accepted")
-	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -89,7 +74,6 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	// values, drop the deadline). The passed ctx still bounds the startup fetches.
 	v := &Verifier{
 		issuer:     cfg.Issuer,
-		audience:   cfg.Audience,
 		httpClient: httpClient,
 		cache:      jwk.NewCache(context.WithoutCancel(ctx)),
 		sem:        make(chan struct{}, 1),
@@ -181,25 +165,22 @@ func discoverJWKS(ctx context.Context, client *http.Client, issuer string) (stri
 	return doc.JWKSURI, nil
 }
 
-// Verify parses and validates a raw bearer token, enforcing signature (against
-// the current JWKS), issuer, expiry, and — when configured — audience.
-func (v *Verifier) Verify(ctx context.Context, raw string) (jwt.Token, error) {
-	return v.verify(ctx, raw, v.audience)
-}
+// ErrUnavailable means the issuer's keys couldn't be fetched: the credential
+// wasn't judged, so it's a 503 to retry, not a 401.
+var ErrUnavailable = errors.New("sign-in is unavailable")
 
-// verify is Verify with the audience given per call, so one Verifier (one JWKS
-// cache) serves both the GM audience and the service audience when they share
-// an issuer.
+// verify parses and validates a raw token: signature (against the current
+// JWKS), issuer, expiry and, when audience is set, aud.
 func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token, error) {
 	// Resolve the jwks url on first use if startup discovery was deferred (the
 	// provider was down at boot); a persistent failure surfaces here as a 401.
 	jwksURL, err := v.resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("auth: jwks unavailable: %w", err)
+		return nil, fmt.Errorf("%w: jwks: %w", ErrUnavailable, err)
 	}
 	set, err := v.cache.Get(ctx, jwksURL)
 	if err != nil {
-		return nil, fmt.Errorf("auth: jwks unavailable: %w", err)
+		return nil, fmt.Errorf("%w: jwks: %w", ErrUnavailable, err)
 	}
 	opts := []jwt.ParseOption{
 		jwt.WithKeySet(set),
@@ -222,71 +203,9 @@ const ServiceTokenHeader = "X-Service-Token"
 // with exp <= 5 min, and EB allows the same 30 s skew it allows on exp.
 const maxServiceTTL = 5*time.Minute + 30*time.Second
 
-// ServiceMiddleware admits only a service token from X-Service-Token whose aud is
-// audience (encounter-builder-<env>-svc, never a SPA client id) and whose scope
-// includes scope. A longer-lived token is refused, so a stolen one is good for
-// one kind of call for at most a few minutes. Fails closed with a 401. The
-// verified token is on the context (Token); its sub is a client id, not a user,
-// so Subject() stays "" here: never read Token().Subject() as a GM on these routes.
-func (v *Verifier) ServiceMiddleware(audience, scope string) func(http.Handler) http.Handler {
-	if audience == "" || scope == "" {
-		panic("auth: ServiceMiddleware needs an audience and a scope")
-	}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw := strings.TrimSpace(r.Header.Get(ServiceTokenHeader))
-			if raw == "" {
-				writeUnauthorized(w, "missing service token")
-				return
-			}
-			tok, err := v.verify(r.Context(), raw, audience)
-			// jwx accepts a token with no exp at all; a service token must have one.
-			if err == nil && tok.Expiration().IsZero() {
-				err = errors.New("service token has no exp")
-			}
-			if err == nil && time.Until(tok.Expiration()) > maxServiceTTL {
-				err = errors.New("service token lives longer than 5 minutes")
-			}
-			if err == nil && !hasScope(tok, scope) {
-				err = fmt.Errorf("service token lacks scope %q", scope)
-			}
-			if err != nil {
-				slog.Warn("auth: service token rejected", "err", err)
-				writeUnauthorized(w, "invalid service token")
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
-		})
-	}
-}
-
-// hasScope reads the RFC 9068 space-delimited `scope` claim.
 func hasScope(tok jwt.Token, want string) bool {
 	s, _ := tok.PrivateClaims()["scope"].(string)
 	return slices.Contains(strings.Fields(s), want)
-}
-
-// Middleware requires a valid bearer token on every wrapped request and stashes
-// the verified subject + token on the request context. It fails closed: any
-// missing/invalid token is a 401.
-func (v *Verifier) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := bearerToken(r)
-		if raw == "" {
-			writeUnauthorized(w, "missing bearer token")
-			return
-		}
-		tok, err := v.Verify(r.Context(), raw)
-		if err != nil {
-			slog.Warn("auth: token rejected", "err", err)
-			writeUnauthorized(w, "invalid token")
-			return
-		}
-		ctx := context.WithValue(r.Context(), subjectKey, tok.Subject())
-		ctx = context.WithValue(ctx, tokenKey, tok)
-		ctx = WithRawToken(ctx, raw)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
 }
 
 func bearerToken(r *http.Request) string {
@@ -295,50 +214,10 @@ func bearerToken(r *http.Request) string {
 	if len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
 		return strings.TrimSpace(h[len(prefix):])
 	}
-	// Fallback: behind CloudFront Lambda OAC the viewer's Authorization header is
-	// overwritten by the OAC SigV4 signature, so the bearer can't ride there. The
-	// SPA forwards the raw OIDC JWT in X-Access-Token, which the CloudFront
-	// origin-request-policy passes through untouched. The token is still fully
-	// verified downstream, so this is transport only — no trust in the header.
+	// The 521 SPAs send X-Access-Token (behind OAC elsewhere, Authorization is
+	// taken); accepting it here lets the same client code call the dice service.
 	if t := strings.TrimSpace(r.Header.Get("X-Access-Token")); t != "" {
 		return t
 	}
 	return ""
-}
-
-func writeUnauthorized(w http.ResponseWriter, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-}
-
-// Subject returns the verified user id (`sub`) from a request context, or "".
-func Subject(ctx context.Context) string {
-	s, _ := ctx.Value(subjectKey).(string)
-	return s
-}
-
-// Token returns the verified token from a request context, or nil.
-func Token(ctx context.Context) jwt.Token {
-	t, _ := ctx.Value(tokenKey).(jwt.Token)
-	return t
-}
-
-// RawToken returns the verified request's original bearer string, for
-// forwarding to lets-roll's /api/v1 on the user's behalf (campaign authZ).
-func RawToken(ctx context.Context) string {
-	s, _ := ctx.Value(rawTokenKey).(string)
-	return s
-}
-
-// WithToken seeds the verified token the middleware sets, for tests of
-// handlers that read auth.Token.
-func WithToken(ctx context.Context, tok jwt.Token) context.Context {
-	return context.WithValue(ctx, tokenKey, tok)
-}
-
-// WithRawToken seeds the bearer string the middleware sets. Exported so
-// downstream packages (and their tests) can construct an authorized context.
-func WithRawToken(ctx context.Context, raw string) context.Context {
-	return context.WithValue(ctx, rawTokenKey, raw)
 }

@@ -12,7 +12,7 @@ curl -s https://<521 host>/api/dice/roll -H 'Content-Type: application/json' \
 ```
 
 ```json
-{"label":"Damage","total":12,"sections":[{"formula":"2d6","value":9,"tally":[4,5]},{"formula":"3","value":3,"sign":"+"}],"source":"csprng","roll_id":"01J…"}
+{"label":"Damage","total":12,"sections":[{"formula":"2d6","value":9,"tally":[5,4]},{"formula":"3","value":3,"sign":"+"}],"source":"csprng","roll_id":"01J…"}
 ```
 
 Notation is DiceBag's, with dice up to d1000:
@@ -35,7 +35,7 @@ Notation is DiceBag's, with dice up to d1000:
 | 400 | Bad notation or request. `pos` is the character offset of the problem, and `formula` is the section index for a structured roll. | Show the `error` to the user, with the position marked. |
 | 401 | You sent a credential and it was refused (expired, wrong audience). We never fall back to anonymous. | Get a fresh token, or send none. |
 | 429 | Over the anonymous limit: 300 rolls per 5 minutes per address. | Wait for `Retry-After`, or sign in. |
-| 503 | Try again. For a signed-in roll this means it couldn't be saved, so no result was returned and nothing was kept. | Retry. |
+| 503 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept). | Retry; keep your token. |
 
 ## Signed-in rolls and history
 

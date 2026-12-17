@@ -41,8 +41,8 @@ func (f *fakeHistory) List(_ context.Context, sub, before string, limit int) ([]
 	return f.list, f.next, f.err
 }
 
-func as(k auth.CallerKind, sub string) func(*http.Request) (auth.Caller, error) {
-	return func(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: k, Sub: sub}, nil }
+func as(k auth.CallerKind, sub string) func(*http.Request, auth.Rules) (auth.Caller, error) {
+	return func(*http.Request, auth.Rules) (auth.Caller, error) { return auth.Caller{Kind: k, Sub: sub}, nil }
 }
 
 func serve(s *server, method, target, body string) *httptest.ResponseRecorder {
@@ -54,7 +54,7 @@ func serve(s *server, method, target, body string) *httptest.ResponseRecorder {
 func TestRollIsStoredForItsOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		identify func(*http.Request) (auth.Caller, error)
+		identify func(*http.Request, auth.Rules) (auth.Caller, error)
 		body     string
 		owner    string // "" = not stored
 		via      string
@@ -82,11 +82,14 @@ func TestRollIsStoredForItsOwner(t *testing.T) {
 			t.Errorf("%s: puts %+v, want owner %q via %q", tc.name, h.puts, tc.owner, tc.via)
 			continue
 		}
-		var got, stored map[string]any
+		// History holds exactly what the caller was shown.
+		if got := strings.TrimSuffix(rec.Body.String(), "\n"); got != string(h.puts[0].rec.Result) {
+			t.Errorf("%s: stored %s, returned %s", tc.name, h.puts[0].rec.Result, got)
+		}
+		var got map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &got)
-		_ = json.Unmarshal(h.puts[0].rec.Result, &stored)
-		if got["roll_id"] != h.puts[0].rec.RollID || stored["roll_id"] != got["roll_id"] || stored["total"] != 4.0 {
-			t.Errorf("%s: stored %s, returned %s", tc.name, h.puts[0].rec.Result, rec.Body)
+		if got["roll_id"] != h.puts[0].rec.RollID || got["total"] != 4.0 {
+			t.Errorf("%s: record %+v for %s", tc.name, h.puts[0].rec, rec.Body)
 		}
 	}
 }
@@ -104,7 +107,7 @@ func TestRollsList(t *testing.T) {
 	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	for _, tc := range []struct {
 		name      string
-		identify  func(*http.Request) (auth.Caller, error)
+		identify  func(*http.Request, auth.Rules) (auth.Caller, error)
 		h         *fakeHistory
 		query     string
 		code      int
@@ -114,7 +117,7 @@ func TestRollsList(t *testing.T) {
 		{"PAT, a page", as(auth.PAT, "u1"), &fakeHistory{list: stored}, "?limit=100&before=" + id, 200, 100},
 		{"empty history is an empty list", as(auth.User, "u1"), &fakeHistory{}, "", 200, 50},
 		{"anonymous", anonymous, &fakeHistory{}, "", 401, 0},
-		{"bad credential", func(*http.Request) (auth.Caller, error) { return auth.Caller{}, auth.ErrUnauthorized }, &fakeHistory{}, "", 401, 0},
+		{"bad credential", func(*http.Request, auth.Rules) (auth.Caller, error) { return auth.Caller{}, auth.ErrUnauthorized }, &fakeHistory{}, "", 401, 0},
 		{"service", as(auth.Service, "lets-roll-staging"), &fakeHistory{}, "", 403, 0},
 		{"limit 0", as(auth.User, "u1"), &fakeHistory{}, "?limit=0", 400, 0},
 		{"limit 101", as(auth.User, "u1"), &fakeHistory{}, "?limit=101", 400, 0},
@@ -122,7 +125,7 @@ func TestRollsList(t *testing.T) {
 		{"before not a roll id", as(auth.User, "u1"), &fakeHistory{}, "?before=ROLL%23x", 400, 0},
 		{"store down", as(auth.User, "u1"), &fakeHistory{err: errors.New("boom")}, "", 503, 50},
 	} {
-		s := &server{identifyReader: tc.identify, history: tc.h}
+		s := &server{identify: tc.identify, history: tc.h}
 		rec := serve(s, "GET", "/api/dice/rolls"+tc.query, "")
 		if rec.Code != tc.code || tc.h.gotLimit != tc.wantLimit {
 			t.Errorf("%s: %d (limit %d) %s", tc.name, rec.Code, tc.h.gotLimit, rec.Body)
@@ -142,7 +145,7 @@ func TestRollsList(t *testing.T) {
 			t.Errorf("%s: before %q", tc.name, tc.h.gotFrom)
 		}
 	}
-	if rec := serve(&server{identifyReader: as(auth.User, "u1")}, "GET", "/api/dice/rolls", ""); rec.Code != 404 {
+	if rec := serve(&server{identify: as(auth.User, "u1")}, "GET", "/api/dice/rolls", ""); rec.Code != 404 {
 		t.Errorf("no history store: %d", rec.Code)
 	}
 }

@@ -14,14 +14,16 @@ import (
 	"github.com/521studios/dice-service/internal/dice"
 )
 
-func anonymous(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: auth.Anonymous}, nil }
+func anonymous(*http.Request, auth.Rules) (auth.Caller, error) {
+	return auth.Caller{Kind: auth.Anonymous}, nil
+}
 
 func post(t *testing.T, body string, faces ...int) (int, map[string]any) {
 	t.Helper()
 	return postAs(t, anonymous, body, faces...)
 }
 
-func postAs(t *testing.T, identify func(*http.Request) (auth.Caller, error), body string, faces ...int) (int, map[string]any) {
+func postAs(t *testing.T, identify func(*http.Request, auth.Rules) (auth.Caller, error), body string, faces ...int) (int, map[string]any) {
 	t.Helper()
 	s := &server{src: func() dice.Source { return &dice.Scripted{Faces: faces} }, identify: identify}
 	rec := httptest.NewRecorder()
@@ -128,16 +130,16 @@ func TestRollIsBehindTheGate(t *testing.T) {
 }
 
 func TestRollCallers(t *testing.T) {
-	as := func(k auth.CallerKind) func(*http.Request) (auth.Caller, error) {
-		return func(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: k, Sub: "x"}, nil }
+	as := func(k auth.CallerKind) func(*http.Request, auth.Rules) (auth.Caller, error) {
+		return func(*http.Request, auth.Rules) (auth.Caller, error) { return auth.Caller{Kind: k, Sub: "x"}, nil }
 	}
-	refused := func(*http.Request) (auth.Caller, error) {
+	refused := func(*http.Request, auth.Rules) (auth.Caller, error) {
 		return auth.Caller{}, fmt.Errorf("%w: bad token", auth.ErrUnauthorized)
 	}
 	obo := `{"expr":"1d6","on_behalf_of":"user-7"}`
 	for _, tc := range []struct {
 		name     string
-		identify func(*http.Request) (auth.Caller, error)
+		identify func(*http.Request, auth.Rules) (auth.Caller, error)
 		body     string
 		code     int
 		msg      string
@@ -192,10 +194,12 @@ func (f *fakeLimiter) Allow(_ context.Context, ip string) (bool, error) {
 }
 
 func TestRollThrottle(t *testing.T) {
-	user := func(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: auth.User, Sub: "u"}, nil }
+	user := func(*http.Request, auth.Rules) (auth.Caller, error) {
+		return auth.Caller{Kind: auth.User, Sub: "u"}, nil
+	}
 	for _, tc := range []struct {
 		name     string
-		identify func(*http.Request) (auth.Caller, error)
+		identify func(*http.Request, auth.Rules) (auth.Caller, error)
 		lim      *fakeLimiter
 		code     int
 		checked  bool

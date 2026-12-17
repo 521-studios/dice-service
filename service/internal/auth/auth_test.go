@@ -109,8 +109,7 @@ func (tp *testProvider) mint(t *testing.T, build func(b *jwt.Builder) *jwt.Build
 func (tp *testProvider) verifier(t *testing.T) *Verifier {
 	t.Helper()
 	v, err := NewVerifier(context.Background(), Config{
-		Issuer:   tp.issuer,
-		Audience: tp.audience,
+		Issuer: tp.issuer,
 	})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
@@ -151,114 +150,6 @@ func TestVerify_RejectsBadCases(t *testing.T) {
 	for name, raw := range cases {
 		if _, err := v.Verify(context.Background(), raw); err == nil {
 			t.Errorf("%s: expected rejection, got nil error", name)
-		}
-	}
-}
-
-func TestMiddleware_401WithoutValidToken(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t)
-
-	protected := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(Subject(r.Context())))
-	}))
-
-	// No token -> 401.
-	rec := httptest.NewRecorder()
-	protected.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("no token: status = %d, want 401", rec.Code)
-	}
-
-	// Valid token -> 200 and the subject reaches the handler.
-	rec = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+tp.mint(t, nil))
-	protected.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("valid token: status = %d, want 200", rec.Code)
-	}
-	if rec.Body.String() != "42" {
-		t.Fatalf("handler saw subject %q, want 42", rec.Body.String())
-	}
-}
-
-// TestMiddleware_PropagatesRawToken proves the verified bearer reaches the
-// handler via RawToken — the forwarding path the campaign GM-check depends on.
-func TestMiddleware_PropagatesRawToken(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t)
-
-	protected := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(RawToken(r.Context())))
-	}))
-
-	raw := tp.mint(t, nil)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+raw)
-	protected.ServeHTTP(rec, req)
-	if rec.Body.String() != raw {
-		t.Fatalf("handler saw raw token %q, want the verified bearer", rec.Body.String())
-	}
-}
-
-// TestMiddleware_AcceptsForwardedBearerHeader proves the X-Access-Token
-// fallback: behind CloudFront OAC the bearer arrives here (Authorization is
-// consumed by SigV4), and the middleware must still authenticate.
-func TestMiddleware_AcceptsForwardedBearerHeader(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t)
-
-	protected := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(Subject(r.Context())))
-	}))
-
-	// No Authorization header — token only in X-Access-Token (raw JWT).
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Access-Token", tp.mint(t, nil))
-	protected.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("forwarded bearer: status = %d, want 200", rec.Code)
-	}
-	if rec.Body.String() != "42" {
-		t.Fatalf("handler saw subject %q, want 42", rec.Body.String())
-	}
-}
-
-// TestMiddleware_RejectsInvalidToken guards the fail-open path: a present but
-// invalid token must 401 AND must not reach the handler. (Without this, a
-// regression that dropped the Verify-error early-return would go uncaught.)
-func TestMiddleware_RejectsInvalidToken(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t)
-
-	reached := false
-	protected := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reached = true
-	}))
-
-	tokens := map[string]string{
-		"garbage":        "not-a-jwt",
-		"expired":        tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Expiration(time.Now().Add(-time.Hour)) }),
-		"wrong audience": tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Audience([]string{"evil"}) }),
-	}
-	for name, token := range tokens {
-		reached = false
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		protected.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("%s: status = %d, want 401", name, rec.Code)
-		}
-		if reached {
-			t.Errorf("%s: handler was reached despite an invalid token (fail-open!)", name)
 		}
 	}
 }
@@ -401,9 +292,8 @@ func TestNewVerifier_JWKSURLSkipsDiscovery(t *testing.T) {
 	tp := newTestProvider(t)
 	defer tp.close()
 	v, err := NewVerifier(context.Background(), Config{
-		Issuer:   tp.issuer,
-		Audience: tp.audience,
-		JWKSURL:  tp.issuer + "/oauth/discovery/keys",
+		Issuer:  tp.issuer,
+		JWKSURL: tp.issuer + "/oauth/discovery/keys",
 	})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
@@ -428,76 +318,8 @@ func TestLiveProvider_JWKSLoads(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := NewVerifier(ctx, Config{Issuer: issuer, Audience: ""}); err != nil {
+	if _, err := NewVerifier(ctx, Config{Issuer: issuer}); err != nil {
 		t.Fatalf("live provider %s: %v", issuer, err)
-	}
-}
-
-// we5k.2.6: service tokens (client credentials) from X-Service-Token only, with
-// the service aud, the route's scope, and a <=5 min lifetime.
-func TestServiceMiddleware(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t) // GM audience is tp.audience; the service one is passed per route
-	const svcAud, scope = "encounter-builder-test-svc", "eb:kill-report"
-	h := v.ServiceMiddleware(svcAud, scope)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if Token(r.Context()).Subject() != "lets-roll-test" {
-			t.Errorf("subject = %q", Token(r.Context()).Subject())
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	svc := func(b *jwt.Builder) *jwt.Builder {
-		return b.Subject("lets-roll-test").Audience([]string{svcAud}).Expiration(time.Now().Add(5*time.Minute)).
-			Claim("scope", "eb:pull eb:kill-report")
-	}
-	cases := []struct {
-		name   string
-		header string
-		token  string
-		want   int
-	}{
-		{"valid", ServiceTokenHeader, tp.mint(t, svc), http.StatusNoContent},
-		{"missing", "", "", http.StatusUnauthorized},
-		{"service token in X-Access-Token", "X-Access-Token", tp.mint(t, svc), http.StatusUnauthorized},
-		{"user (GM) audience", ServiceTokenHeader, tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return svc(b).Audience([]string{tp.audience})
-		}), http.StatusUnauthorized},
-		{"other scope only", ServiceTokenHeader, tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return svc(b).Claim("scope", "eb:pull")
-		}), http.StatusUnauthorized},
-		{"scope prefix is not the scope", ServiceTokenHeader, tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return svc(b).Claim("scope", "eb:kill-reports")
-		}), http.StatusUnauthorized},
-		{"lives too long", ServiceTokenHeader, tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return svc(b).Expiration(time.Now().Add(10 * time.Minute))
-		}), http.StatusUnauthorized},
-		{"no exp", ServiceTokenHeader, tp.mintNoExp(t, svcAud), http.StatusUnauthorized},
-		{"expired", ServiceTokenHeader, tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return svc(b).Expiration(time.Now().Add(-time.Minute))
-		}), http.StatusUnauthorized},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/", nil)
-			if c.header != "" {
-				req.Header.Set(c.header, c.token)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != c.want {
-				t.Fatalf("status = %d, want %d (%s)", rec.Code, c.want, rec.Body)
-			}
-		})
-	}
-
-	// And the GM middleware never admits a service token, even in its own headers.
-	gm := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Access-Token", tp.mint(t, svc))
-	rec := httptest.NewRecorder()
-	gm.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("GM middleware admitted a service token: %d", rec.Code)
 	}
 }
 
@@ -506,7 +328,7 @@ func TestServiceMiddleware(t *testing.T) {
 func (tp *testProvider) mintNoExp(t *testing.T, aud string) string {
 	t.Helper()
 	tok, err := jwt.NewBuilder().Issuer(tp.issuer).Subject("lets-roll-test").Audience([]string{aud}).
-		IssuedAt(time.Now()).Claim("scope", "eb:kill-report").Build()
+		IssuedAt(time.Now()).Claim("scope", "dice:roll").Build()
 	if err != nil {
 		t.Fatalf("build token: %v", err)
 	}
@@ -515,4 +337,9 @@ func (tp *testProvider) mintNoExp(t *testing.T, aud string) string {
 		t.Fatalf("sign: %v", err)
 	}
 	return string(signed)
+}
+
+// Verify checks a token for the test provider's default audience.
+func (v *Verifier) Verify(ctx context.Context, raw string) (jwt.Token, error) {
+	return v.verify(ctx, raw, "encounter-builder-web")
 }

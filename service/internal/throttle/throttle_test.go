@@ -6,11 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// fake applies the update's condition the way DynamoDB would.
+// fake applies the update the way DynamoDB would, but only the exact
+// condition and update the throttle relies on: a changed expression stops
+// being enforced, so the tests fail.
 type fake struct {
 	n    map[string]int
 	last *dynamodb.UpdateItemInput
@@ -27,10 +30,12 @@ func (f *fake) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...
 	for _, c := range in.ExpressionAttributeValues[":max"].(*types.AttributeValueMemberN).Value {
 		max = max*10 + int(c-'0')
 	}
-	if f.n[k] >= max {
+	if aws.ToString(in.ConditionExpression) == "attribute_not_exists(n) OR n < :max" && f.n[k] >= max {
 		return nil, &types.ConditionalCheckFailedException{}
 	}
-	f.n[k]++
+	if aws.ToString(in.UpdateExpression) == "ADD n :one SET #ttl = :ttl" && in.ExpressionAttributeNames["#ttl"] == "ttl" {
+		f.n[k]++
+	}
 	return &dynamodb.UpdateItemOutput{}, nil
 }
 

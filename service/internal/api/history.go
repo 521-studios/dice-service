@@ -23,10 +23,9 @@ type rollsResponse struct {
 // rolls is GET /api/dice/rolls: the caller's own history, newest first.
 // A signed-in user or a PAT with dice.read; ?limit= (1 to 100) and ?before=.
 func (s *server) rolls(w http.ResponseWriter, r *http.Request) {
-	caller, err := s.identifyReader(r)
+	caller, ok := s.caller(w, r, s.historyRules)
 	switch {
-	case err != nil:
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+	case !ok:
 		return
 	case caller.Kind == auth.Anonymous:
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "sign in to see your roll history"})
@@ -41,6 +40,7 @@ func (s *server) rolls(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := defaultPage
 	if v := q.Get("limit"); v != "" {
+		var err error
 		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > maxPage {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "limit must be 1 to 100"})
 			return
