@@ -175,7 +175,7 @@ func TestPixelsWebhook(t *testing.T) {
 			continue
 		}
 		if tc.code != 200 {
-			if len(h.puts) != 0 || len(tc.devs.seen) != 0 || (tc.code == 400 && tc.devs.claimed["1"] != "") {
+			if len(h.puts) != 0 || len(tc.devs.seen) != 0 || len(fr.got) != 0 || (tc.code == 400 && tc.devs.claimed["1"] != "") {
 				t.Errorf("%s: refused, yet stored %d rolls, saw %v, claimed %v", tc.name, len(h.puts), tc.devs.seen, tc.devs.claimed)
 			}
 			continue
@@ -201,9 +201,9 @@ func TestPixelsWebhook(t *testing.T) {
 	}
 	// A long name is cut to maxName bytes on a rune boundary.
 	devs = newDevs(map[string]string{})
-	long := strings.Repeat("é", 60) // 120 bytes
+	long := strings.Repeat("€", 40) // 120 bytes; byte 100 is mid-rune
 	serve(&server{src: src, identify: anonymous, devices: devs, hooks: &fakeHooks{}, history: &fakeHistory{}}, "POST", path, `{"pixelId":2,"faceValue":3,"dieType":"d6","pixelName":"`+long+`"}`)
-	if n := devs.gotDevice.Name; len(n) > maxName || !utf8.ValidString(n) || n != strings.Repeat("é", 50) {
+	if n := devs.gotDevice.Name; len(n) > maxName || !utf8.ValidString(n) || n != strings.Repeat("€", 33) {
 		t.Errorf("long name stored as %q (%d bytes)", n, len(n))
 	}
 	if rec := serve(&server{identify: anonymous}, "POST", path, pixelsBody); rec.Code != 404 {

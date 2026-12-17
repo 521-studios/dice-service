@@ -180,14 +180,19 @@ func TestRevokeRace(t *testing.T) {
 	if err := s.Revoke(ctx, "alice"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("raced revoke: %v", err)
 	}
-	s.DB = &throttled{fake: f}
-	if err := s.Revoke(ctx, "alice"); err == nil || errors.Is(err, ErrNotFound) {
-		t.Errorf("throttled revoke: %v", err)
+	for _, code := range []string{"None", "ConditionalCheckFailed"} {
+		s.DB = &throttled{fake: f, other: code}
+		if err := s.Revoke(ctx, "alice"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("throttled revoke (with %s): %v", code, err)
+		}
 	}
 }
 
-type throttled struct{ *fake }
+type throttled struct {
+	*fake
+	other string // the other item's cancellation code
+}
 
 func (t *throttled) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
-	return nil, &types.TransactionCanceledException{CancellationReasons: []types.CancellationReason{{Code: aws.String("ThrottlingError")}, {Code: aws.String("None")}}}
+	return nil, &types.TransactionCanceledException{CancellationReasons: []types.CancellationReason{{Code: aws.String("ThrottlingError")}, {Code: aws.String(t.other)}}}
 }
