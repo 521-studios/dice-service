@@ -47,12 +47,24 @@ curl -s 'https://<521 host>/api/dice/rolls?limit=20' -H "Authorization: Bearer $
 
 This returns `{"rolls":[{"roll_id","at","result"}…],"next":"…"}`, newest first. Pass `next` as `?before=` for the next page. A page can come back short and still have a `next`, so keep going until `next` is absent.
 
+## Personal access tokens
+
+For a script or bot that rolls as you, create a personal access token (PAT) on your 521 account with `dice.write` to roll and `dice.read` to read your history. The PAT (`521_pat_<id>_<secret>`) isn't sent to the dice service itself. Exchange it for a 5-minute access token and send that:
+
+```bash
+TOKEN=$(curl -s https://auth.<521 domain>/oauth/token \
+  -d grant_type=client_credentials -d client_id=<id> \
+  --data-urlencode client_secret="$PAT" -d scope='dice.read dice.write' | jq -r .access_token)
+curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{"expr":"1d20"}'
+```
+
+`<id>` is the ULID inside the PAT. Mint again when the token expires. Rolls made with it go to your history, as signed-in rolls do. A token without the scope a route needs gets a 401.
+
 ## Backends rolling for users
 
 A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client.
 
 ## Coming
 
-- Personal API tokens (`dice.write` to roll, `dice.read` for history), which you'll mint from your account.
 - Registering physical dice (Pixels) and rolling into a Let's Roll game.
 - `source: quantum` rolls from the ANU entropy pool, and public fairness stats at `/api/dice/fairness`.
