@@ -13,6 +13,7 @@ import (
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521studios/dice-service/internal/forward"
 	"github.com/521studios/dice-service/internal/hooks"
 )
 
@@ -93,6 +94,93 @@ type claimingDevices struct {
 	ownerErr error  // Owner fails
 	raceTo   string // Register loses a race to this user
 	battery  *float64
+	binding  *devices.Binding // every die's
+	getErr   error            // Get fails
+}
+
+func (c *claimingDevices) Get(_ context.Context, sub, id string) (devices.Device, error) {
+	if c.getErr != nil {
+		return devices.Device{}, c.getErr
+	}
+	if c.claimed[id] != sub {
+		return devices.Device{}, devices.ErrNotFound
+	}
+	return devices.Device{PixelID: id, Sides: c.sides[id], Binding: c.binding}, nil
+}
+
+type fakeForwarder struct {
+	out  forward.Outcome
+	game string
+	got  []forward.Roll
+}
+
+func (f *fakeForwarder) Forward(_ context.Context, game string, r forward.Roll) (forward.Outcome, error) {
+	f.game, f.got = game, append(f.got, r)
+	if f.out != forward.Delivered {
+		return f.out, errors.New("lets-roll said no")
+	}
+	return f.out, nil
+}
+
+// A bound die's roll goes to its lets-roll game, which rolls and counts it
+// (521-architect #49); the dice service keeps it only when lets-roll certainly
+// didn't take it, and records nothing when it may have.
+func TestPixelsForward(t *testing.T) {
+	src := func(context.Context) dice.Source { return &dice.Scripted{} }
+	bound := &devices.Binding{App: "lets-roll", GameID: "7", CharacterID: "42"}
+	devs := func(b *devices.Binding) *claimingDevices {
+		return &claimingDevices{claimed: map[string]string{"12345678": "alice"}, sides: map[string]int{"12345678": 20}, binding: b}
+	}
+	path := WebhookPath + "521_hook_alice"
+	for _, tc := range []struct {
+		name      string
+		body      string
+		devs      *claimingDevices
+		fwd       *fakeForwarder
+		code      int
+		forwarded bool // reached lets-roll
+		kept      bool // rolled, counted and kept here
+	}{
+		{"delivered", pixelsBody, devs(bound), &fakeForwarder{out: forward.Delivered}, 200, true, false},
+		{"maybe delivered", pixelsBody, devs(bound), &fakeForwarder{out: forward.Unknown}, 202, true, false},
+		{"not sent", pixelsBody, devs(bound), &fakeForwarder{out: forward.NotSent}, 200, true, true},
+		{"unbound", pixelsBody, devs(nil), &fakeForwarder{}, 200, false, true},
+		{"bound elsewhere", pixelsBody, devs(&devices.Binding{App: "eb", GameID: "7"}), &fakeForwarder{}, 200, false, true},
+		{"no forwarder", pixelsBody, devs(bound), nil, 200, false, true},
+		{"wrong size", `{"pixelId":12345678,"faceValue":3,"dieType":"d6"}`, devs(bound), &fakeForwarder{}, 400, false, false},
+		{"registry down", pixelsBody, &claimingDevices{claimed: map[string]string{"12345678": "alice"}, sides: map[string]int{"12345678": 20}, getErr: errors.New("boom")}, &fakeForwarder{}, 500, false, false},
+	} {
+		h, fr := &fakeHistory{}, &fakeRecorder{}
+		s := &server{src: src, identify: anonymous, devices: tc.devs, hooks: &fakeHooks{}, history: h, fair: fr}
+		if tc.fwd != nil {
+			s.forward = tc.fwd
+		}
+		rec := serve(s, "POST", path, tc.body)
+		if rec.Code != tc.code || strings.Contains(rec.Body.String(), "boom") {
+			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		if got := tc.fwd != nil && len(tc.fwd.got) == 1; got != tc.forwarded {
+			t.Errorf("%s: forwarded %v, want %v", tc.name, got, tc.forwarded)
+		}
+		if kept := len(h.puts) == 1 && len(fr.got) == 1; kept != tc.kept || (!tc.kept && (len(h.puts) != 0 || len(fr.got) != 0)) {
+			t.Errorf("%s: kept %d rolls, counted %v", tc.name, len(h.puts), fr.got)
+		}
+		if seen := len(tc.devs.seen) == 1; seen != (tc.code < 300) {
+			t.Errorf("%s: seen %v", tc.name, tc.devs.seen)
+		}
+	}
+	f := &fakeForwarder{out: forward.Delivered}
+	rec := serve(&server{src: src, identify: anonymous, devices: devs(bound), hooks: &fakeHooks{}, history: &fakeHistory{}, fair: &fakeRecorder{}, forward: f}, "POST", path, pixelsBody)
+	half := 0.5
+	want := forward.Roll{OnBehalfOf: "alice", CharacterID: "42", Pixel: forward.Pixel{DieType: "d20", FaceValue: 17, PixelName: "Pixels D20", BatteryLevel: &half, DeviceID: "12345678"}}
+	if f.game != "7" || len(f.got) != 1 || f.got[0].Pixel.BatteryLevel == nil || *f.got[0].Pixel.BatteryLevel != 0.5 {
+		t.Fatalf("forwarded %q %+v", f.game, f.got)
+	}
+	got := f.got[0]
+	got.Pixel.BatteryLevel, want.Pixel.BatteryLevel = nil, nil
+	if got != want || !strings.Contains(rec.Body.String(), `"forwarded":"lets-roll"`) {
+		t.Errorf("forwarded %+v, want %+v; body %s", got, want, rec.Body)
+	}
 }
 
 func (c *claimingDevices) Seen(ctx context.Context, sub, id string, battery *float64) error {

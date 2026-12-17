@@ -121,7 +121,7 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"}, Auth{}, nil, nil, nil, nil, nil, nil, nil)
+	h, err := New([]string{"secret"}, Auth{}, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +151,10 @@ func TestRollCallers(t *testing.T) {
 		{"a user may not", as(auth.User), obo, 400, "on_behalf_of needs a service token"},
 		{"a PAT may not", as(auth.PAT), obo, 400, "on_behalf_of needs a service token"},
 		{"a user rolls for themself", as(auth.User), `{"expr":"1d6"}`, 200, ""},
+		{"a service passes on a phone-app face", as(auth.Service), `{"expr":"1d6","reported_by":"pixels-app"}`, 200, ""},
+		{"a service names another reporter", as(auth.Service), `{"expr":"1d6","reported_by":"pixels-521"}`, 400, "reported_by"},
+		{"a user may not claim the phone app", as(auth.User), `{"expr":"1d6","reported_by":"pixels-app"}`, 400, "reported_by"},
+		{"a PAT may not either", as(auth.PAT), `{"expr":"1d6","reported_by":"pixels-app"}`, 400, "reported_by"},
 	} {
 		code, out := postAs(t, tc.identify, tc.body, 3)
 		msg, _ := out["error"].(string)
@@ -189,7 +193,7 @@ func TestAuthErrorBody(t *testing.T) {
 // The deployed handler with no issuers configured still rolls anonymously
 // and refuses any credential.
 func TestRollAuthWiring(t *testing.T) {
-	h, err := New([]string{"s"}, Auth{}, nil, nil, nil, nil, nil, nil, nil)
+	h, err := New([]string{"s"}, Auth{}, nil, nil, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,6 +335,8 @@ func TestFairnessRecord(t *testing.T) {
 		{"pixel via a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}]}`, auth.Service, 1,
 			[]fairness.Die{die(6, 3, q), die(20, 17, p521)}},
 		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, []fairness.Die{die(20, 2, papi)}},
+		{"phone-app pixel passed on by a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}],"reported_by":"pixels-app"}`, auth.Service, 1,
+			[]fairness.Die{die(6, 3, q), die(20, 17, papi)}},
 		{"refused before rolling", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
 		{"refused after rolling: the dice still count", `{"expr":"1d2e"}`, auth.Anonymous, 0, exploded},
 		{"a refused roll's physical face doesn't count", `{"expr":"1d6","physical":[{"die":20,"face":2}]}`, auth.User, 0, []fairness.Die{die(6, 3, c)}},

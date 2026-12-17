@@ -181,6 +181,18 @@ func (s *Store) Bind(ctx context.Context, sub, id string, b *Binding) (Device, e
 	return decode(out.Attributes)
 }
 
+// Get reads one of sub's devices (consistently: a binding just set counts).
+func (s *Store) Get(ctx context.Context, sub, id string) (Device, error) {
+	out, err := s.DB.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.Table), Key: userKey(sub, id), ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		return Device{}, fmt.Errorf("devices: get: %w", err)
+	}
+	if out.Item == nil {
+		return Device{}, ErrNotFound
+	}
+	return decode(out.Item)
+}
+
 // Seen notes a webhook roll from one of sub's devices, with its battery
 // level if the app sent one.
 func (s *Store) Seen(ctx context.Context, sub, id string, battery *float64) error {

@@ -19,6 +19,7 @@ type Devices interface {
 	List(ctx context.Context, sub string) ([]devices.Device, error)
 	Rename(ctx context.Context, sub, id, name string) (devices.Device, error)
 	Bind(ctx context.Context, sub, id string, b *devices.Binding) (devices.Device, error)
+	Get(ctx context.Context, sub, id string) (devices.Device, error)
 	Delete(ctx context.Context, sub, id string) error
 	Seen(ctx context.Context, sub, id string, battery *float64) error
 	Owner(ctx context.Context, id string) (owner string, sides int, err error)

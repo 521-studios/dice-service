@@ -64,7 +64,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 ## Backends rolling for users
 
-A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client.
+A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client. A backend passing on faces the Pixels phone app sent it adds `"reported_by": "pixels-app"`, so they're counted as self-reported (`pixels-api`); that too is for service tokens only.
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
@@ -91,7 +91,7 @@ The Pixels app can post every roll to a webhook. To point it at the dice service
 
 Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
 
-To send a die's phone-app rolls to a Let's Roll game, bind it: `PUT /api/dice/devices/<pixel_id>/binding` with `{"app":"lets-roll","game_id":"7","character_id":"42"}` (`character_id` is optional). `DELETE` on the same path unbinds it. The binding shows on the device in `GET /api/dice/devices`. Rolls aren't forwarded yet: see Coming.
+To send a die's phone-app rolls to a Let's Roll game, bind it: `PUT /api/dice/devices/<pixel_id>/binding` with `{"app":"lets-roll","game_id":"7","character_id":"42"}` (`character_id` is optional). `DELETE` on the same path unbinds it. The binding shows on the device in `GET /api/dice/devices`. A bound die's rolls go to that game, which rolls them for the character (or your only character there) and keeps them, and the webhook answers `{"forwarded":"lets-roll"}`. If Let's Roll is unreachable or refuses the roll, it's kept here as an unbound die's is. If it may have taken it but didn't answer, the webhook answers 202 `{"forwarded":"unknown"}` and keeps nothing, so a face is never counted twice.
 
 ## Fairness stats
 
@@ -104,7 +104,3 @@ Every die rolled is counted and tested daily. These routes need no sign-in and a
 The same data is charted at `/dice/fairness` on the same host.
 
 [fairness-data.md](fairness-data.md) explains the fields, and how to download and re-check the raw data.
-
-## Coming
-
-- Forwarding a bound die's phone-app rolls into its Let's Roll game.

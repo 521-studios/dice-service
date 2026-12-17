@@ -28,6 +28,9 @@ type rollRequest struct {
 	// OnBehalfOf is the user a service caller rolls for. Only a service
 	// token may set it: the dice:roll registration is the trust boundary.
 	OnBehalfOf string `json:"on_behalf_of"`
+	// ReportedBy "pixels-app": a service passing on a face the Pixels phone
+	// app sent it (lets-roll, for a bound die), counted as pixels-api.
+	ReportedBy string `json:"reported_by"`
 }
 
 type exprResponse struct {
@@ -138,9 +141,13 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "on_behalf_of needs a service token"})
 		return
 	}
+	if req.ReportedBy != "" && (caller.Kind != auth.Service || req.ReportedBy != "pixels-app") {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: `reported_by must be "pixels-app", from a service token`})
+		return
+	}
 	owner, via := attribute(caller, req.OnBehalfOf)
 	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
-	if caller.Kind == auth.User || caller.Kind == auth.Service {
+	if (caller.Kind == auth.User || caller.Kind == auth.Service) && req.ReportedBy == "" {
 		reporter = fairness.Pixels521
 	}
 	s.rollFor(r.Context(), w, reporter, owner, via, req)

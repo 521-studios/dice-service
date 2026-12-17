@@ -16,6 +16,7 @@ import (
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521studios/dice-service/internal/forward"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/521studios/dice-service/internal/hooks"
 	"github.com/521studios/dice-service/internal/throttle"
@@ -82,7 +83,7 @@ func main() {
 		stats = r
 	}
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
+	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}, letsRoll(ctx, sm), entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
@@ -168,4 +169,32 @@ func fairnessDate(asked string, now time.Time) string {
 		return asked
 	}
 	return now.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+}
+
+// letsRoll forwards bound Pixels to lets-roll when LETS_ROLL_URL and the
+// dice service's auth-service client (DICE_CLIENT_SECRET_ID: JSON
+// {client_id, client_secret}) are set. Without them, or if the secret can't
+// be read, bound dice's rolls are kept here like unbound ones.
+func letsRoll(ctx context.Context, sm *secretsmanager.Client) api.Forwarder {
+	url, id, issuer := os.Getenv("LETS_ROLL_URL"), os.Getenv("DICE_CLIENT_SECRET_ID"), os.Getenv("OIDC_ISSUER")
+	if url == "" || id == "" || issuer == "" {
+		return nil
+	}
+	sec, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &id})
+	var c struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(aws.ToString(sec.SecretString)), &c)
+	}
+	if err != nil || c.ClientID == "" || c.ClientSecret == "" {
+		log.Printf("startup: dice client secret: %v; bound Pixels rolls stay here", err)
+		return nil
+	}
+	client := &http.Client{Timeout: 12 * time.Second}
+	return forward.LetsRoll{URL: url, Client: client, Token: forward.ClientCredentials{
+		TokenURL: strings.TrimSuffix(issuer, "/") + "/oauth/token", ClientID: c.ClientID, ClientSecret: c.ClientSecret,
+		Scope: "lr:pixel-roll", Client: &http.Client{Timeout: 5 * time.Second},
+	}.Token}
 }
