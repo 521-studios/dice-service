@@ -1,0 +1,133 @@
+package history
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sort"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// fake keeps rows per pk and answers Query the way DynamoDB does: sk
+// descending, after ExclusiveStartKey, Limit rows read, then the ttl filter.
+type fake struct {
+	rows map[string]map[string]map[string]types.AttributeValue
+	err  error
+}
+
+func s(v types.AttributeValue) string { return v.(*types.AttributeValueMemberS).Value }
+func n(v types.AttributeValue) int64 {
+	x, _ := strconv.ParseInt(v.(*types.AttributeValueMemberN).Value, 10, 64)
+	return x
+}
+
+func (f *fake) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	pk, sk := s(in.Item["pk"]), s(in.Item["sk"])
+	if f.rows[pk] == nil {
+		f.rows[pk] = map[string]map[string]types.AttributeValue{}
+	}
+	if _, dup := f.rows[pk][sk]; dup {
+		return nil, &types.ConditionalCheckFailedException{}
+	}
+	f.rows[pk][sk] = in.Item
+	return &dynamodb.PutItemOutput{}, nil
+}
+
+func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	pk := s(in.ExpressionAttributeValues[":pk"])
+	now := n(in.ExpressionAttributeValues[":now"])
+	var sks []string
+	for sk := range f.rows[pk] {
+		sks = append(sks, sk)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(sks)))
+	if in.ExclusiveStartKey != nil {
+		start := s(in.ExclusiveStartKey["sk"])
+		i := sort.Search(len(sks), func(i int) bool { return sks[i] < start })
+		sks = sks[i:]
+	}
+	out := &dynamodb.QueryOutput{}
+	read := sks
+	if len(read) > int(*in.Limit) {
+		read = read[:*in.Limit]
+		out.LastEvaluatedKey = map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}, "sk": &types.AttributeValueMemberS{Value: read[len(read)-1]}}
+	}
+	for _, sk := range read {
+		if it := f.rows[pk][sk]; n(it["ttl"]) > now {
+			out.Items = append(out.Items, it)
+		}
+	}
+	return out, nil
+}
+
+func TestPutList(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0).UTC()
+	now := t0
+	db := &fake{rows: map[string]map[string]map[string]types.AttributeValue{}}
+	st := &Store{DB: db, Table: "t", Now: func() time.Time { return now }}
+	ctx := context.Background()
+	ids := []string{"01A", "01B", "01C", "01D", "01E"}
+	for i, id := range ids {
+		at := t0.Add(time.Duration(i) * time.Hour)
+		if i == 0 {
+			at = t0.Add(-Retention) // already expired
+		}
+		if err := st.Put(ctx, "u1", Record{RollID: id, At: at, Result: json.RawMessage(`{"total":` + strconv.Itoa(i) + `}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Put(ctx, "u2", Record{RollID: "01Z", At: t0, Result: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Put(ctx, "u1", Record{RollID: "01C", At: t0, Result: json.RawMessage(`{}`)}); err == nil {
+		t.Error("a duplicate roll id overwrote the stored roll")
+	}
+
+	// Page through newest first, two rows read per page.
+	var got []string
+	before := ""
+	for page := 0; page < 5; page++ {
+		recs, next, err := st.List(ctx, "u1", before, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range recs {
+			got = append(got, r.RollID)
+		}
+		if next == "" {
+			break
+		}
+		before = next
+	}
+	if want := []string{"01E", "01D", "01C", "01B"}; !slices.Equal(got, want) {
+		t.Errorf("rolls %v, want %v (newest first, expired 01A dropped, no u2)", got, want)
+	}
+
+	recs, _, _ := st.List(ctx, "u1", "", 1)
+	if string(recs[0].Result) != `{"total":4}` || !recs[0].At.Equal(t0.Add(4*time.Hour)) {
+		t.Errorf("round trip: %+v", recs[0])
+	}
+	if ttl := n(db.rows["USER#u1"]["ROLL#01E"]["ttl"]); ttl != t0.Add(4*time.Hour+Retention).Unix() {
+		t.Errorf("ttl %d", ttl)
+	}
+
+	db.err = errors.New("boom")
+	if err := st.Put(ctx, "u1", Record{RollID: "01F", At: t0}); err == nil {
+		t.Error("put error swallowed")
+	}
+	if _, _, err := st.List(ctx, "u1", "", 2); err == nil {
+		t.Error("query error swallowed")
+	}
+}

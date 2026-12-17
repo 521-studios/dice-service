@@ -118,7 +118,7 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"}, Auth{}, nil)
+	h, err := New([]string{"secret"}, Auth{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRollCallers(t *testing.T) {
 // The deployed handler with no issuers configured still rolls anonymously
 // and refuses any credential.
 func TestRollAuthWiring(t *testing.T) {
-	h, err := New([]string{"s"}, Auth{}, nil)
+	h, err := New([]string{"s"}, Auth{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

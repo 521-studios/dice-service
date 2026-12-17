@@ -11,6 +11,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/api"
 	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/history"
 	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -58,8 +59,9 @@ func main() {
 	}
 	// ponytail: one fixed limit for anonymous rolls; per-route or per-caller
 	// limits when a real table needs more.
-	anon := &throttle.Throttle{DB: dynamodb.NewFromConfig(awsCfg), Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, authFromEnv(ctx), anon)
+	db := dynamodb.NewFromConfig(awsCfg)
+	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
+	h, err := api.New(originVerify, authFromEnv(ctx), anon, &history.Store{DB: db, Table: table})
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
@@ -106,5 +108,6 @@ func authFromEnv(ctx context.Context) api.Auth {
 			ServiceAudience: "dice-" + env + "-svc",
 			ServiceScope:    "dice:roll",
 		},
+		HistoryRules: auth.Rules{UserAudiences: users},
 	}
 }

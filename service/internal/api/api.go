@@ -10,6 +10,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/history"
 )
 
 // OriginVerifyHeader carries the shared secret CloudFront adds to every
@@ -22,7 +23,7 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
 // whitespace; empty values are ignored; at least one must be set. Auth's
 // zero value takes anonymous rolls only. A nil anon doesn't throttle.
-func New(originVerify []string, a Auth, anon Limiter) (http.Handler, error) {
+func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, error) {
 	var accepted [][]byte
 	for _, v := range originVerify {
 		if v = strings.TrimSpace(v); v != "" {
@@ -33,9 +34,11 @@ func New(originVerify []string, a Auth, anon Limiter) (http.Handler, error) {
 		return nil, errors.New("origin-verify secret is empty")
 	}
 	s := &server{
-		src:      func() dice.Source { return dice.CryptoSource },
-		identify: func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.RollRules) },
-		anon:     anon,
+		src:            func() dice.Source { return dice.CryptoSource },
+		identify:       func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.RollRules) },
+		identifyReader: func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.HistoryRules) },
+		anon:           anon,
+		history:        h,
 	}
 	return requireOrigin(accepted, s.routes()), nil
 }
@@ -49,24 +52,35 @@ type Limiter interface {
 	Allow(ctx context.Context, ip string) (bool, error)
 }
 
-// Auth says whose tokens the service accepts. RollRules has the PAT scope
-// for rolling (dice.write).
+// History stores signed-in users' rolls; history.Store is one.
+type History interface {
+	Put(ctx context.Context, sub string, rec history.Record) error
+	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
+}
+
+// Auth says whose tokens the service accepts. RollRules carries the PAT
+// scope for rolling (dice.write), HistoryRules the one for reading
+// (dice.read).
 type Auth struct {
 	auth.Identifier
-	RollRules auth.Rules
+	RollRules    auth.Rules
+	HistoryRules auth.Rules
 }
 
 // server holds what the handlers share. src and identify are funcs so tests
 // can script faces and callers per request.
 type server struct {
-	src      func() dice.Source
-	identify func(*http.Request) (auth.Caller, error)
-	anon     Limiter
+	src            func() dice.Source
+	identify       func(*http.Request) (auth.Caller, error)
+	identifyReader func(*http.Request) (auth.Caller, error)
+	anon           Limiter
+	history        History
 }
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/dice/roll", s.roll)
+	mux.HandleFunc("GET /api/dice/rolls", s.rolls)
 	mux.HandleFunc("GET /api/dice/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

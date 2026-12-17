@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/history"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -132,12 +134,43 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source, id := sourceLabel(c.n, len(req.Physical)), ulid.Make().String()
+	var resp any = structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id}
 	if req.Structured == nil {
 		sec := res.Sections[0]
-		writeJSON(w, http.StatusOK, exprResponse{Label: sec.Label, Total: res.Total, Sections: sec.Result, Source: source, RollID: id})
+		resp = exprResponse{Label: sec.Label, Total: res.Total, Sections: sec.Result, Source: source, RollID: id}
+	}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "roll failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id})
+	// An attributed roll is shown only once it's in the user's history, so a
+	// failed save can't become a quiet reroll-until-you-like-it.
+	if owner, via := attribute(caller, req.OnBehalfOf); owner != "" && s.history != nil {
+		rec := history.Record{RollID: id, At: time.Now().UTC(), Via: via, Result: body}
+		if err := s.history.Put(r.Context(), owner, rec); err != nil {
+			log.Printf("roll: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "the roll couldn't be saved to your history, so it wasn't kept; try again"})
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(append(body, '\n'))
+}
+
+// attribute says whose history a roll belongs in: the signed-in user, or the
+// user a service rolls for (via names the service). Anonymous rolls and a
+// service's own rolls aren't stored.
+func attribute(c auth.Caller, onBehalfOf string) (owner, via string) {
+	switch c.Kind {
+	case auth.User, auth.PAT:
+		return c.Sub, ""
+	case auth.Service:
+		if onBehalfOf != "" {
+			return onBehalfOf, c.Sub
+		}
+	}
+	return "", ""
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
