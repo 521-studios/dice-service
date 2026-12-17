@@ -71,8 +71,12 @@ func main() {
 // authFromEnv builds the token rules. OIDC_ISSUER signs SPA tokens and
 // SVC_OIDC_ISSUER (default OIDC_ISSUER) signs service tokens: they differ in
 // production until the auth cut-over. USER_AUDIENCES lists the 521 SPA client
-// ids. PATs stay off until epic 8l2c defines them. With no issuer, only
-// anonymous rolls are accepted.
+// ids. PATs (aud dice-<env>-api) need dice.write to roll and dice.read for
+// history. With no issuer, only anonymous rolls are accepted.
+// ponytail: PATs are verified against OIDC_ISSUER, like SPA tokens. auth-service
+// mints them, so they only work where OIDC_ISSUER is auth-service (staging
+// now, production after the auth cut-over). Route bearer tokens by iss if
+// production needs PATs sooner.
 func authFromEnv(ctx context.Context) api.Auth {
 	env := os.Getenv("ENV")
 	issuer := os.Getenv("OIDC_ISSUER")
@@ -105,9 +109,15 @@ func authFromEnv(ctx context.Context) api.Auth {
 		Identifier: id,
 		RollRules: auth.Rules{
 			UserAudiences:   users,
+			PATAudience:     "dice-" + env + "-api",
+			PATScope:        "dice.write",
 			ServiceAudience: "dice-" + env + "-svc",
 			ServiceScope:    "dice:roll",
 		},
-		HistoryRules: auth.Rules{UserAudiences: users},
+		HistoryRules: auth.Rules{
+			UserAudiences: users,
+			PATAudience:   "dice-" + env + "-api",
+			PATScope:      "dice.read",
+		},
 	}
 }

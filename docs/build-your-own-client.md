@@ -47,12 +47,15 @@ curl -s 'https://<521 host>/api/dice/rolls?limit=20' -H "Authorization: Bearer $
 
 This returns `{"rolls":[{"roll_id","at","result"}…],"next":"…"}`, newest first. Pass `next` as `?before=` for the next page. A page can come back short and still have a `next`, so keep going until `next` is absent.
 
+## Personal access tokens
+
+For a script or bot that rolls as you, mint a personal access token from your 521 account. Give it `dice.write` to roll and `dice.read` to read your history, and send it the same way: `Authorization: Bearer <token>`. Its rolls go to your history like signed-in ones. A token without the scope a route needs gets a 401.
+
 ## Backends rolling for users
 
 A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client.
 
 ## Coming
 
-- Personal API tokens (`dice.write` to roll, `dice.read` for history), which you'll mint from your account.
 - Registering physical dice (Pixels) and rolling into a Let's Roll game.
 - `source: quantum` rolls from the ANU entropy pool, and public fairness stats at `/api/dice/fairness`.
