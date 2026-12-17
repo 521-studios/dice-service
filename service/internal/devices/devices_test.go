@@ -84,6 +84,10 @@ func (f *fake) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...
 	switch aws.ToString(in.UpdateExpression) {
 	case "SET #n = :n":
 		f.rows[k][in.ExpressionAttributeNames["#n"]] = in.ExpressionAttributeValues[":n"]
+	case "SET binding = :b":
+		f.rows[k]["binding"] = in.ExpressionAttributeValues[":b"]
+	case "REMOVE binding":
+		delete(f.rows[k], "binding")
 	case "SET last_seen = :t":
 		f.rows[k]["last_seen"] = in.ExpressionAttributeValues[":t"]
 	case "SET last_seen = :t, battery = :b":
@@ -129,7 +133,7 @@ func newStore() (*Store, *fake) {
 
 func TestRegistry(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newStore()
+	s, f := newStore()
 	d20 := Device{PixelID: "px1", Name: "Red", Sides: 20}
 	got, err := s.Register(ctx, "alice", d20)
 	if err != nil || got.Name != "Red" || got.RegisteredAt.IsZero() {
@@ -166,6 +170,25 @@ func TestRegistry(t *testing.T) {
 	}
 	if _, err := s.Rename(ctx, "bob", "px1", "Mine"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("bob renames alice's: %v", err)
+	}
+	b := &Binding{App: "lets-roll", GameID: "7", CharacterID: "42"}
+	if d, err := s.Bind(ctx, "alice", "px1", b); err != nil || d.Binding == nil || *d.Binding != *b {
+		t.Errorf("bind: %+v %v", d, err)
+	}
+	if d, err := s.Bind(ctx, "alice", "px2", &Binding{App: "lets-roll", GameID: "7"}); err != nil || d.Binding.CharacterID != "" {
+		t.Errorf("bind without a character: %+v %v", d, err)
+	}
+	if _, ok := f.rows[[2]string{"USER#alice", "DEVICE#px2"}]["binding"].(*types.AttributeValueMemberM).Value["character_id"]; ok {
+		t.Error("an empty character_id was stored")
+	}
+	if _, err := s.Bind(ctx, "bob", "px1", b); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob binds alice's: %v", err)
+	}
+	if ds, _ := s.List(ctx, "alice"); ds[0].Binding == nil || *ds[0].Binding != *b {
+		t.Errorf("listed binding: %+v", ds[0])
+	}
+	if d, err := s.Bind(ctx, "alice", "px2", nil); err != nil || d.Binding != nil {
+		t.Errorf("unbind: %+v %v", d, err)
 	}
 	if err := s.Seen(ctx, "alice", "px1", nil); err != nil {
 		t.Fatal(err)
@@ -208,6 +231,9 @@ func TestStoreErrors(t *testing.T) {
 	if err := s.Delete(ctx, "a", "p"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("delete: %v", err)
 	}
+	if _, err := s.Bind(ctx, "a", "p", nil); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("bind: %v", err)
+	}
 	if _, _, err := s.Owner(ctx, "p"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("owner: %v", err)
 	}
@@ -240,6 +266,7 @@ func TestMalformedRows(t *testing.T) {
 		"no name":       {"sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
 		"bad sides":     {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "x"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
 		"bad last_seen": {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}, "last_seen": &types.AttributeValueMemberS{Value: "noon"}},
+		"bad binding":   {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}, "binding": &types.AttributeValueMemberM{Value: map[string]types.AttributeValue{"app": &types.AttributeValueMemberS{Value: "lets-roll"}}}},
 		"bad battery":   {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}, "battery": &types.AttributeValueMemberN{Value: "x"}},
 		"bad time":      {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "noon"}},
 	} {

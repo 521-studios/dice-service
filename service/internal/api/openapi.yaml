@@ -58,6 +58,15 @@ components:
         registered_at: {type: string, format: date-time}
         last_seen: {type: string, format: date-time, description: The last roll it sent through the webhook}
         battery: {type: number, minimum: 0, maximum: 1, description: Its battery level as of last_seen}
+        binding: {$ref: "#/components/schemas/Binding"}
+    Binding:
+      type: object
+      description: Where the die's Pixels-app rolls are sent. lets-roll checks, as each roll arrives, that you may roll there.
+      required: [app, game_id]
+      properties:
+        app: {type: string, enum: [lets-roll]}
+        game_id: {type: string, maxLength: 64}
+        character_id: {type: string, maxLength: 64, description: The character rolling; leave it out to roll as yourself}
     RollRequest:
       type: object
       description: Exactly one of expr or structured.
@@ -282,6 +291,33 @@ paths:
       security: [{user: []}]
       responses:
         "204": {description: Released}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/devices/{pixel_id}/binding:
+    parameters:
+      - {name: pixel_id, in: path, required: true, schema: {type: string}}
+    put:
+      summary: Send this die's Pixels-app rolls to a lets-roll game
+      security: [{user: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Binding"}
+      responses:
+        "200": {description: The bound die, content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
+        "400": {description: "An app other than lets-roll, or a missing or too-long game_id or character_id", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    delete:
+      summary: Stop sending this die's rolls anywhere; they stay in your history
+      security: [{user: []}]
+      responses:
+        "200": {description: The unbound die, content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

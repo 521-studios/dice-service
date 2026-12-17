@@ -91,6 +91,8 @@ The Pixels app can post every roll to a webhook. To point it at the dice service
 
 Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
 
+To send a die's phone-app rolls to a Let's Roll game, bind it: `PUT /api/dice/devices/<pixel_id>/binding` with `{"app":"lets-roll","game_id":"7","character_id":"42"}` (`character_id` is optional). `DELETE` on the same path unbinds it. The binding shows on the device in `GET /api/dice/devices`. Rolls aren't forwarded yet: see Coming.
+
 ## Fairness stats
 
 Every die rolled is counted and tested daily. These routes need no sign-in and are cached for 5 minutes:
@@ -105,4 +107,4 @@ The same data is charted at `/dice/fairness` on the same host.
 
 ## Coming
 
-- Rolling a registered die into a Let's Roll game from the phone app (a device binding).
+- Forwarding a bound die's phone-app rolls into its Let's Roll game.
