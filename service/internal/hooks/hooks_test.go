@@ -42,7 +42,7 @@ func (f *fake) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteI
 	for _, it := range in.TransactItems {
 		if (it.Put != nil && !f.holds(it.Put.ConditionExpression, it.Put.ExpressionAttributeNames, it.Put.ExpressionAttributeValues, key(it.Put.Item))) ||
 			(it.Delete != nil && !f.holds(it.Delete.ConditionExpression, it.Delete.ExpressionAttributeNames, it.Delete.ExpressionAttributeValues, key(it.Delete.Key))) {
-			return nil, &types.TransactionCanceledException{}
+			return nil, &types.TransactionCanceledException{CancellationReasons: []types.CancellationReason{{Code: aws.String("ConditionalCheckFailed")}}}
 		}
 	}
 	for _, it := range in.TransactItems {
@@ -165,4 +165,29 @@ func TestStoreErrors(t *testing.T) {
 	if _, err := s.Owner(ctx, "t"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("owner: %v", err)
 	}
+}
+
+// A revoke that races a mint or another revoke is "none to revoke"; one
+// cancelled by throttling is an error.
+func TestRevokeRace(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{rows: map[[2]string]map[string]types.AttributeValue{}}
+	s := &Store{DB: f, Table: "t"}
+	if _, _, err := s.Mint(ctx, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	s.DB = &racing{fake: f}
+	if err := s.Revoke(ctx, "alice"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("raced revoke: %v", err)
+	}
+	s.DB = &throttled{fake: f}
+	if err := s.Revoke(ctx, "alice"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("throttled revoke: %v", err)
+	}
+}
+
+type throttled struct{ *fake }
+
+func (t *throttled) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	return nil, &types.TransactionCanceledException{CancellationReasons: []types.CancellationReason{{Code: aws.String("ThrottlingError")}, {Code: aws.String("None")}}}
 }

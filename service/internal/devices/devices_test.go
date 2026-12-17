@@ -237,9 +237,11 @@ func TestMalformedRows(t *testing.T) {
 		t.Errorf("owner of a lock row without owner: %v", err)
 	}
 	for name, row := range map[string]map[string]types.AttributeValue{
-		"no name":   {"sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
-		"bad sides": {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "x"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
-		"bad time":  {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "noon"}},
+		"no name":       {"sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
+		"bad sides":     {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "x"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
+		"bad last_seen": {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}, "last_seen": &types.AttributeValueMemberS{Value: "noon"}},
+		"bad battery":   {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}, "battery": &types.AttributeValueMemberN{Value: "x"}},
+		"bad time":      {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "noon"}},
 	} {
 		s, f := newStore()
 		row["pk"], row["sk"] = &types.AttributeValueMemberS{Value: "USER#a"}, &types.AttributeValueMemberS{Value: "DEVICE#p"}

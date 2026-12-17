@@ -109,10 +109,33 @@ func (s *Store) Revoke(ctx context.Context, sub string) error {
 		}},
 		{Delete: &types.Delete{TableName: aws.String(s.Table), Key: hookKey(old)}},
 	}})
+	if conditionFailed(err) { // revoked or replaced since we read it
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("hooks: revoke: %w", err)
 	}
 	return nil
+}
+
+// conditionFailed says a transaction was cancelled only because a condition
+// didn't hold, not by throttling or a conflict (devices has the same rule).
+func conditionFailed(err error) bool {
+	var e *types.TransactionCanceledException
+	if !errors.As(err, &e) {
+		return false
+	}
+	failed := false
+	for _, r := range e.CancellationReasons {
+		switch aws.ToString(r.Code) {
+		case "", "None":
+		case "ConditionalCheckFailed":
+			failed = true
+		default:
+			return false
+		}
+	}
+	return failed
 }
 
 // Created says when sub's token was made.

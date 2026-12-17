@@ -35,7 +35,7 @@ Notation is DiceBag's, with dice up to d1000:
 | 400 | Bad notation or request. `pos` is the character offset of the problem, and `formula` is the section index for a structured roll. | Show the `error` to the user, with the position marked. |
 | 401 | You sent a credential and it was refused (expired, wrong audience). We never fall back to anonymous. | Get a fresh token, or send none. |
 | 403 | The token lacks a scope the route needs, or a `physical` face names a device registered to someone else. | Mint a token with the scope; register your own die. |
-| 409 | Registering a die that's someone else's, or yours with different sides. | Its owner releases it with `DELETE`. |
+| 409 | Registering a die (or a webhook roll from one) that's someone else's, or registering yours with different sides. | Its owner releases it with `DELETE`. |
 | 429 | Over the anonymous limit: 300 rolls per 5 minutes per address, or the limit couldn't be checked just now. | Wait for `Retry-After`, or sign in. |
 | 500 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept), or the fairness data couldn't be read. | Retry; keep your token. |
 
@@ -89,7 +89,7 @@ The Pixels app can post every roll to a webhook. To point it at the dice service
 1. `POST /api/dice/hook` (signed in) returns `{"hook_token","webhook_path"}`. The token is shown only once. Making a new one stops the old one working.
 2. In the Pixels app, set the webhook URL to `https://<521 host><webhook_path>`.
 
-Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 403. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
+Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
 
 ## Fairness stats
 

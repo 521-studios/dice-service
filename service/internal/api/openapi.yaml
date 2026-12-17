@@ -356,9 +356,9 @@ paths:
                 batteryLevel: {type: number, minimum: 0, maximum: 1}
       responses:
         "200": {description: The roll, content: {application/json: {schema: {$ref: "#/components/schemas/ExprResult"}}}}
-        "400": {description: "Bad JSON, a missing pixelId, a dieType that isn't d<sides>, or a face off the die", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "400": {description: "Bad JSON, a missing pixelId, a dieType that isn't d<sides>, a face off the die, or your die rolled as a different size than it's registered", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "401": {description: Unknown or revoked token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "403": {description: The die is registered to someone else, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "409": {description: "The die is registered to someone else (as POST /api/dice/devices answers)", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:

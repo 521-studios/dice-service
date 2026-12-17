@@ -99,7 +99,7 @@ type pixelsRoll struct {
 
 // pixelsWebhook is the Pixels phone app's webhook. The token in the path is
 // the credential. A Pixel the user hasn't registered is registered to them
-// on its first roll; one that's someone else's is refused. The roll is the
+// on its first roll; one that's someone else's is a 409. The roll is the
 // die alone, kept in the owner's history and counted as self-reported by a
 // third-party app (pixels-api).
 func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
@@ -135,21 +135,30 @@ func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 	case !strings.HasPrefix(p.DieType, "d") || err != nil || sides < 1 || sides > dice.MaxNumber:
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "dieType must be d<sides>, such as d20"})
 		return
-	case len(p.PixelName) > maxName:
-		p.PixelName = p.PixelName[:maxName]
+	// Checked before the die is claimed, so a bad first roll claims nothing.
+	case p.FaceValue < 1 || p.FaceValue > sides:
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "faceValue must be 1 to " + strconv.Itoa(sides)})
+		return
+	}
+	if len(p.PixelName) > maxName {
+		p.PixelName = strings.ToValidUTF8(p.PixelName[:maxName], "")
 	}
 	id := strconv.FormatInt(*p.PixelID, 10)
-	if _, _, err := s.devices.Owner(r.Context(), id); errors.Is(err, devices.ErrNotFound) {
+	got, _, err := s.devices.Owner(r.Context(), id)
+	if errors.Is(err, devices.ErrNotFound) {
 		_, err = s.devices.Register(r.Context(), owner, devices.Device{PixelID: id, Sides: sides, Name: p.PixelName})
-		// ErrTaken here is a race with another claim: the check below answers it.
-		if err != nil && !errors.Is(err, devices.ErrTaken) {
-			log.Printf("webhook: %v", err)
-			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
-			return
+		got = owner
+		if errors.Is(err, devices.ErrTaken) { // another claim won the race
+			got, _, err = s.devices.Owner(r.Context(), id)
 		}
-	} else if err != nil {
+	}
+	switch {
+	case err != nil:
 		log.Printf("webhook: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
+		return
+	case got != owner: // as POST /devices answers; the user's own die at the wrong size is the roll's 400
+		writeJSON(w, http.StatusConflict, errorResponse{Error: "this die is registered to someone else; its owner must release it first"})
 		return
 	}
 	req := rollRequest{
@@ -157,8 +166,7 @@ func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 		Label:    "Pixel Roll",
 		Physical: []dice.Physical{{Die: sides, Face: p.FaceValue, DeviceID: id}},
 	}
-	// rollFor's device check refuses someone else's die; only a roll that
-	// went through marks the die seen.
+	// Only a roll that went through marks the die seen.
 	if s.rollFor(r.Context(), w, fairness.PixelsAPI, owner, "pixels-app", req) {
 		if err := s.devices.Seen(r.Context(), owner, id, p.Battery); err != nil {
 			log.Printf("webhook: %v", err)
