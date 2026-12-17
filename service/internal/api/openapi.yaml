@@ -105,6 +105,17 @@ components:
         structured_results: {type: array, items: {$ref: "#/components/schemas/SectionResult"}}
         source: {$ref: "#/components/schemas/Source"}
         roll_id: {type: string}
+    AuthError:
+      description: >-
+        Every 401 and 403. Read this body, not WWW-Authenticate: behind the
+        Lambda Function URL that header arrives as
+        x-amzn-remapped-www-authenticate.
+      type: object
+      required: [error, error_description]
+      properties:
+        error: {type: string, enum: [invalid_token, insufficient_scope], description: RFC 6750 §3.1 error code}
+        error_description: {type: string}
+        scope: {type: string, description: "The scope the request needs; on insufficient_scope from a scope check"}
     Error:
       type: object
       required: [error]
@@ -132,7 +143,8 @@ paths:
                   - $ref: "#/components/schemas/ExprResult"
                   - $ref: "#/components/schemas/StructuredResult"
         "400": {description: Bad notation or request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "401": {description: A credential was sent and refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: A credential was sent and refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "The token lacks the scope: dice.write for a PAT, dice:roll for a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "429":
           description: Too many anonymous rolls from this address (300 per 5 minutes). Sign in, or wait.
           headers: {Retry-After: {schema: {type: integer}}}
@@ -166,8 +178,8 @@ paths:
                         result: {description: The roll response as it was returned}
                   next: {type: string}
         "400": {description: Bad limit or before, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "403": {description: Service tokens can't read history, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.read, or a service token (they can't read history)", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "503": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/openapi.yaml:
     get:

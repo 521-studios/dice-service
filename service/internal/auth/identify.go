@@ -48,6 +48,15 @@ type Identifier struct {
 // ErrUnauthorized wraps every reason a presented credential was refused.
 var ErrUnauthorized = errors.New("unauthorized")
 
+// ScopeError is a token that verified but lacks the scope the route needs:
+// a 403 insufficient_scope, not a 401. It still wraps ErrUnauthorized.
+type ScopeError struct{ Scope string }
+
+func (e *ScopeError) Error() string {
+	return fmt.Sprintf("unauthorized: token lacks scope %q", e.Scope)
+}
+func (e *ScopeError) Unwrap() error { return ErrUnauthorized }
+
 // Identify reads at most one credential: a service token in X-Service-Token,
 // or a user or PAT token in Authorization: Bearer or X-Access-Token. No
 // credential is Anonymous. A credential that fails to verify is an error,
@@ -73,7 +82,7 @@ func (id Identifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 	switch {
 	case rules.PATAudience != "" && slices.Contains(aud, rules.PATAudience):
 		if !hasScope(tok, rules.PATScope) {
-			return Caller{}, fmt.Errorf("%w: API token lacks scope %q", ErrUnauthorized, rules.PATScope)
+			return Caller{}, &ScopeError{Scope: rules.PATScope}
 		}
 		return Caller{Kind: PAT, Sub: tok.Subject()}, nil
 	case slices.ContainsFunc(aud, func(a string) bool { return slices.Contains(rules.UserAudiences, a) }):
@@ -96,7 +105,7 @@ func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (
 	case time.Until(tok.Expiration()) > maxServiceTTL:
 		err = errors.New("service token lives longer than 5 minutes")
 	case !hasScope(tok, rules.ServiceScope):
-		err = fmt.Errorf("service token lacks scope %q", rules.ServiceScope)
+		err = &ScopeError{Scope: rules.ServiceScope}
 	}
 	if err != nil {
 		return Caller{}, refused(err)
@@ -105,9 +114,10 @@ func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (
 }
 
 // refused is a 401 for a credential that failed its checks. An outage is
-// passed through as ErrUnavailable: the credential was never judged.
+// passed through as ErrUnavailable: the credential was never judged. A
+// ScopeError passes through too, so the caller can answer 403.
 func refused(err error) error {
-	if errors.Is(err, ErrUnavailable) {
+	if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
 		return err
 	}
 	return fmt.Errorf("%w: %v", ErrUnauthorized, err)

@@ -32,6 +32,7 @@ func TestIdentify(t *testing.T) {
 			return b
 		})
 	}
+	const scoped CallerKind = "scoped"
 	spa := mint("encounter-builder-web", "", 15*time.Minute)
 	pat := mint("dice-test-api", "dice.read dice.write", time.Hour)
 	svc := mint("dice-test-svc", "dice:roll", 5*time.Minute)
@@ -39,7 +40,7 @@ func TestIdentify(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		headers map[string]string
-		kind    CallerKind // "" = refused
+		kind    CallerKind // "" = refused; scoped = refused with a ScopeError
 	}{
 		{"no credential", nil, Anonymous},
 		{"SPA bearer", map[string]string{"Authorization": "Bearer " + spa}, User},
@@ -48,10 +49,10 @@ func TestIdentify(t *testing.T) {
 		{"service", map[string]string{ServiceTokenHeader: svc}, Service},
 		{"bad token is refused, not anonymous", map[string]string{"Authorization": "Bearer nope"}, ""},
 		{"unlisted audience", map[string]string{"Authorization": "Bearer " + mint("party-treasure-web", "", time.Minute)}, ""},
-		{"PAT without the scope", map[string]string{"Authorization": "Bearer " + mint("dice-test-api", "dice.read", time.Hour)}, ""},
+		{"PAT without the scope", map[string]string{"Authorization": "Bearer " + mint("dice-test-api", "dice.read", time.Hour)}, scoped},
 		{"service token as a bearer", map[string]string{"Authorization": "Bearer " + svc}, ""},
 		{"user token as a service token", map[string]string{ServiceTokenHeader: spa}, ""},
-		{"service token without the scope", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "eb:pull", 5*time.Minute)}, ""},
+		{"service token without the scope", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "eb:pull", 5*time.Minute)}, scoped},
 		{"service token with no exp", map[string]string{ServiceTokenHeader: tp.mintNoExp(t, "dice-test-svc")}, ""},
 		{"service token living too long", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "dice:roll", time.Hour)}, ""},
 		{"two credentials", map[string]string{ServiceTokenHeader: svc, "Authorization": "Bearer " + spa}, ""},
@@ -61,10 +62,13 @@ func TestIdentify(t *testing.T) {
 			r.Header.Set(k, val)
 		}
 		c, err := id.Identify(r, rules)
+		var se *ScopeError
 		switch {
-		case tc.kind == "" && !errors.Is(err, ErrUnauthorized):
+		case (tc.kind == scoped) != errors.As(err, &se):
+			t.Errorf("%s: %v; want a ScopeError only for a missing scope", tc.name, err)
+		case (tc.kind == "" || tc.kind == scoped) && !errors.Is(err, ErrUnauthorized):
 			t.Errorf("%s: got %+v, %v; want refused", tc.name, c, err)
-		case tc.kind != "" && (err != nil || c.Kind != tc.kind):
+		case tc.kind != "" && tc.kind != scoped && (err != nil || c.Kind != tc.kind):
 			t.Errorf("%s: got %+v, %v; want %s", tc.name, c, err, tc.kind)
 		case tc.kind == User || tc.kind == PAT:
 			if c.Sub != "42" {
