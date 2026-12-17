@@ -75,6 +75,7 @@ type Draw struct {
 	ctx     context.Context
 	st      state
 	quantum int
+	dry     bool // stop popping for the rest of this request
 }
 
 // Quantum is the number of dice whose accepted word came from the pool.
@@ -87,6 +88,7 @@ func (d *Draw) Done() {
 	case d.p.state <- d.st:
 	default:
 	}
+	d.st, d.dry = state{}, true // a second Done or Roll can't hand these out again
 }
 
 // Roll draws pool words until one is accepted. A die whose accepted word came
@@ -107,12 +109,15 @@ func (d *Draw) Roll(sides int) int {
 
 func (d *Draw) word() (uint16, bool) {
 	if len(d.st.buf) < 2 {
-		if d.p.db == nil || d.p.now().Before(d.st.idle) {
+		if d.dry || d.p.db == nil || d.p.now().Before(d.st.idle) {
 			return 0, false
 		}
 		b, err := d.p.pop(d.ctx)
 		switch {
-		case errors.Is(err, errLost): // every chunk we saw went to someone else; try again next die
+		case errors.Is(err, errLost), d.ctx.Err() != nil:
+			// Contention, or the caller went away: not the pool's fault, so
+			// no instance backoff, but this request stops popping.
+			d.dry = true
 			return 0, false
 		case err != nil:
 			log.Printf("entropy: pop: %v", err)
@@ -150,10 +155,6 @@ func (p *Pool) pop(ctx context.Context) ([]byte, error) {
 		return nil, nil
 	}
 	for _, it := range out.Items {
-		b, ok := it["bytes"].(*types.AttributeValueMemberB)
-		if !ok {
-			continue
-		}
 		_, err := p.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
 			{Delete: &types.Delete{
 				TableName:           &p.table,
@@ -168,15 +169,33 @@ func (p *Pool) pop(ctx context.Context) ([]byte, error) {
 				ExpressionAttributeValues: map[string]types.AttributeValue{":minus": &types.AttributeValueMemberN{Value: "-1"}},
 			}},
 		}})
-		var lost *types.TransactionCanceledException
+		var cancelled *types.TransactionCanceledException
 		switch {
-		case err == nil:
-			return b.Value, nil
-		case errors.As(err, &lost):
+		case errors.As(err, &cancelled) && lostRace(cancelled):
 			continue
-		default:
+		case err != nil:
 			return nil, err
 		}
+		// A chunk too short to give a word is removed anyway, so it can't
+		// sit at the head of the pool forever.
+		if b, ok := it["bytes"].(*types.AttributeValueMemberB); ok && len(b.Value) >= 2 {
+			return b.Value, nil
+		}
+		log.Printf("entropy: dropped malformed chunk %v", it["sk"])
 	}
 	return nil, errLost
+}
+
+// lostRace reports whether a pop's transaction failed only because another
+// pop got there first: the chunk was gone, or the level item was mid-update.
+// Any other reason (validation, throughput) is a real error.
+func lostRace(e *types.TransactionCanceledException) bool {
+	for _, r := range e.CancellationReasons {
+		switch aws.ToString(r.Code) {
+		case "", "None", "ConditionalCheckFailed", "TransactionConflict":
+		default:
+			return false
+		}
+	}
+	return true
 }

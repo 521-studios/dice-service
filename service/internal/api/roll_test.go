@@ -259,3 +259,13 @@ func TestQuantumLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestDoneOnRollError(t *testing.T) {
+	src := &quantumFake{Scripted: dice.Scripted{Faces: []int{1}}}
+	s := &server{src: func(context.Context) dice.Source { return src }, identify: as(auth.Anonymous, "")}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6+1d0"}`)))
+	if rec.Code != 400 || !src.done {
+		t.Fatalf("%d done=%v; want a 400 that still hands the chunk back", rec.Code, src.done)
+	}
+}
