@@ -34,7 +34,8 @@ locals {
 
 # ─── DynamoDB: single table ──────────────────────────────────────────────────
 # USER#<sub>/ROLL#<ulid> (90-day ttl), STATS#…/DAY#…, SEQ#… (35-day ttl),
-# DEVICE#…, ENTROPY_LEASE. TTL deletion is lazy, so reads still check expiry.
+# DEVICE#…, ENTROPY_LEASE, THROTTLE#ip#<ip>/W#<window> (expiring). TTL
+# deletion is lazy, so reads still check expiry.
 resource "aws_dynamodb_table" "dice" {
   name                        = local.name
   billing_mode                = "PAY_PER_REQUEST"

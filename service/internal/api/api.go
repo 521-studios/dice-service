@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net/http"
@@ -20,8 +21,8 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // every accepted value: the secret's AWSCURRENT and, during a rotation, its
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
 // whitespace; empty values are ignored; at least one must be set. Auth's
-// zero value takes anonymous rolls only.
-func New(originVerify []string, a Auth) (http.Handler, error) {
+// zero value takes anonymous rolls only. A nil anon doesn't throttle.
+func New(originVerify []string, a Auth, anon Limiter) (http.Handler, error) {
 	var accepted [][]byte
 	for _, v := range originVerify {
 		if v = strings.TrimSpace(v); v != "" {
@@ -34,8 +35,18 @@ func New(originVerify []string, a Auth) (http.Handler, error) {
 	s := &server{
 		src:      func() dice.Source { return dice.CryptoSource },
 		identify: func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.RollRules) },
+		anon:     anon,
 	}
 	return requireOrigin(accepted, s.routes()), nil
+}
+
+// ViewerIPHeader is set by a CloudFront Function to the viewer's address.
+// It's trusted only because the origin gate runs first.
+const ViewerIPHeader = "X-Viewer-Ip"
+
+// Limiter throttles anonymous rolls per viewer IP; throttle.Throttle is one.
+type Limiter interface {
+	Allow(ctx context.Context, ip string) (bool, error)
 }
 
 // Auth says whose tokens the service accepts. RollRules has the PAT scope
@@ -50,6 +61,7 @@ type Auth struct {
 type server struct {
 	src      func() dice.Source
 	identify func(*http.Request) (auth.Caller, error)
+	anon     Limiter
 }
 
 func (s *server) routes() http.Handler {

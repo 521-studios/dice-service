@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,7 +118,7 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"}, Auth{})
+	h, err := New([]string{"secret"}, Auth{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +159,7 @@ func TestRollCallers(t *testing.T) {
 // The deployed handler with no issuers configured still rolls anonymously
 // and refuses any credential.
 func TestRollAuthWiring(t *testing.T) {
-	h, err := New([]string{"s"}, Auth{})
+	h, err := New([]string{"s"}, Auth{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +176,48 @@ func TestRollAuthWiring(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != tc.code {
 			t.Errorf("Authorization %q: %d, want %d", tc.header, rec.Code, tc.code)
+		}
+	}
+}
+
+type fakeLimiter struct {
+	ok   bool
+	err  error
+	seen []string
+}
+
+func (f *fakeLimiter) Allow(_ context.Context, ip string) (bool, error) {
+	f.seen = append(f.seen, ip)
+	return f.ok, f.err
+}
+
+func TestRollThrottle(t *testing.T) {
+	user := func(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: auth.User, Sub: "u"}, nil }
+	for _, tc := range []struct {
+		name     string
+		identify func(*http.Request) (auth.Caller, error)
+		lim      *fakeLimiter
+		code     int
+		checked  bool
+	}{
+		{"anonymous within the limit", anonymous, &fakeLimiter{ok: true}, 200, true},
+		{"anonymous over the limit", anonymous, &fakeLimiter{}, 429, true},
+		{"throttle store down fails closed", anonymous, &fakeLimiter{err: errors.New("boom")}, 503, true},
+		{"signed-in rolls aren't IP-throttled", user, &fakeLimiter{}, 200, false},
+	} {
+		s := &server{src: func() dice.Source { return &dice.Scripted{Faces: []int{3}} }, identify: tc.identify, anon: tc.lim}
+		req := httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6"}`))
+		req.Header.Set(ViewerIPHeader, "203.0.113.9")
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		if checked := len(tc.lim.seen) > 0; checked != tc.checked || (checked && tc.lim.seen[0] != "203.0.113.9") {
+			t.Errorf("%s: limiter saw %v", tc.name, tc.lim.seen)
+		}
+		if tc.code == 429 && rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: no Retry-After", tc.name)
 		}
 	}
 }

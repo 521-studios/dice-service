@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/521studios/dice-service/internal/auth"
@@ -81,6 +82,19 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
 		return
+	}
+	if caller.Kind == auth.Anonymous && s.anon != nil {
+		ok, err := s.anon.Allow(r.Context(), r.Header.Get(ViewerIPHeader))
+		switch {
+		case err != nil: // fail closed, as auth-service's throttle does
+			log.Printf("roll: throttle: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+			return
+		case !ok:
+			w.Header().Set("Retry-After", "60")
+			writeJSON(w, http.StatusTooManyRequests, errorResponse{Error: "too many anonymous rolls from this address; sign in or try again shortly"})
+			return
+		}
 	}
 	var req rollRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&req); err != nil {

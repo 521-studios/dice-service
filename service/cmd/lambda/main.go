@@ -11,8 +11,10 @@ import (
 
 	"github.com/521studios/dice-service/internal/api"
 	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
@@ -50,7 +52,14 @@ func main() {
 			originVerify = append(originVerify, *sec.SecretString)
 		}
 	}
-	h, err := api.New(originVerify, authFromEnv(ctx))
+	table := os.Getenv("TABLE")
+	if table == "" {
+		log.Fatal("startup: TABLE is required")
+	}
+	// ponytail: one fixed limit for anonymous rolls; per-route or per-caller
+	// limits when a real table needs more.
+	anon := &throttle.Throttle{DB: dynamodb.NewFromConfig(awsCfg), Table: table, Max: 300, Window: 5 * time.Minute}
+	h, err := api.New(originVerify, authFromEnv(ctx), anon)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
