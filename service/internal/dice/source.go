@@ -14,7 +14,7 @@ type Source interface {
 }
 
 // wordSpace is the number of distinct 16-bit words the sampler draws from.
-// Every die has at most MaxNumber (999) sides, so 16 bits leave a rejection
+// Every die has at most MaxNumber (1000) sides, so 16 bits leave a rejection
 // rate under 1.6%.
 const wordSpace = 1 << 16
 

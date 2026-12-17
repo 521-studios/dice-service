@@ -6,7 +6,7 @@ import (
 )
 
 // TestSamplerExact proves the rejection sampler exactly: for every die size
-// 1..999 it enumerates every possible input word and checks that the
+// 1..1000 it enumerates every possible input word and checks that the
 // accepted words split evenly across the faces. A uniform byte stream
 // therefore gives exactly uniform faces (no modulo bias, unlike a plain
 // w%sides or the old float normalize_f path).
@@ -46,7 +46,7 @@ func TestSamplerRollIsExact(t *testing.T) {
 	for w := range wordSpace {
 		stream[2*w], stream[2*w+1] = byte(w>>8), byte(w)
 	}
-	for _, sides := range []int{1, 2, 3, 6, 7, 20, 100, 997, 999} {
+	for _, sides := range []int{1, 2, 3, 6, 7, 20, 100, 997, 999, 1000} {
 		r := bytes.NewReader(stream)
 		s := Sampler{R: r}
 		limit := wordSpace - wordSpace%sides
@@ -83,7 +83,7 @@ func TestSamplerPanicsOnShortRead(t *testing.T) {
 }
 
 func TestCryptoSourceInRange(t *testing.T) {
-	for _, sides := range []int{1, 2, 6, 20, 999} {
+	for _, sides := range []int{1, 2, 6, 20, 999, 1000} {
 		for range 1000 {
 			if f := CryptoSource.Roll(sides); f < 1 || f > sides {
 				t.Fatalf("d%d gave %d", sides, f)

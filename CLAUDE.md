@@ -9,7 +9,7 @@ service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and 
 ```
 
 ## Notation (`internal/dice/parse.go` has the grammar)
-A DiceBag port with today's semantics: options `e d k r t`, left-to-right `+ - * /` with floor division (Ruby's), 3-digit caps, repeated option = last wins, option value 0 = off.
+A DiceBag port with today's semantics: options `e d k r t`, left-to-right `+ - * /` with floor division (Ruby's), numbers capped at 1000 (DiceBag's 999, raised for d1000), repeated option = last wins, option value 0 = off.
 Fixes over DiceBag. Each is a 400 with the character position, where DiceBag silently reset the value or looped:
 - A leading constant (`5+1d4`) is allowed, and `kl`/`dh` are added.
 - These are 400s:
@@ -29,7 +29,7 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 
 ## Randomness
 - `Source.Roll(sides)` is the only thing that produces numbers.
-- `Sampler` turns bytes into faces: 16-bit words, rejection above the largest multiple of sides. `TestSamplerExact` proves every die size from 1 to 999 exactly uniform.
+- `Sampler` turns bytes into faces: 16-bit words, rejection above the largest multiple of sides. `TestSamplerExact` proves every die size from 1 to 1000 exactly uniform.
 - In production, `CryptoSource` (crypto/rand) is used; the ANU buffer (.4) will sit behind the same sampler.
 - Tests use `Scripted` (exact faces) and `Seeded` (PCG through the sampler).
 

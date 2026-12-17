@@ -232,6 +232,13 @@ func TestPhysicalAboveRerollIsKept(t *testing.T) {
 	}
 }
 
+func TestPhysicalD1000(t *testing.T) {
+	r := rollS(t, Structured{Formulas: []Formula{{Formula: "1d1000"}}}, []Physical{{Die: 1000, Face: 1000}})
+	if r.Total != 1000 {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestPhysicalCritUsesFormulaRanges(t *testing.T) {
 	r := rollS(t, Structured{Formulas: []Formula{{Formula: "1d20", CriticalRange: ip(18)}}},
 		[]Physical{{Die: 20, Face: 18}})
@@ -254,6 +261,7 @@ func TestStructuredErrors(t *testing.T) {
 		{"bad mode", Structured{RollMode: "elven", Formulas: ok}, nil, -1, `unknown roll_mode "elven"`},
 		{"bad formula", Structured{Formulas: []Formula{{Formula: "1d6"}, {Formula: "1d6 x"}}}, nil, 1, "expected + - * or /"},
 		{"face too high", Structured{Formulas: ok}, []Physical{{Die: 20, Face: 21}}, -1, "physical[0]: a d20 can't show 21"},
+		{"die too big", Structured{Formulas: []Formula{{Formula: "1d1000"}}}, []Physical{{Die: 1001, Face: 1}}, -1, "physical[0]: d1001 isn't a die size"},
 		{"face zero", Structured{Formulas: ok}, []Physical{{Die: 20, Face: 0}}, -1, "can't show 0"},
 		{"bad die", Structured{Formulas: ok}, []Physical{{Die: 0, Face: 1}}, -1, "isn't a die size"},
 		{"unused", Structured{Formulas: ok}, []Physical{{Die: 20, Face: 3}, {Die: 8, Face: 3}}, -1, "physical[1]: no d8"},
