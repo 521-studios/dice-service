@@ -152,8 +152,35 @@ func TestRollCallers(t *testing.T) {
 		{"a user rolls for themself", as(auth.User), `{"expr":"1d6"}`, 200, ""},
 	} {
 		code, out := postAs(t, tc.identify, tc.body, 3)
-		if msg, _ := out["error"].(string); code != tc.code || !strings.Contains(msg, tc.msg) {
+		msg, _ := out["error"].(string)
+		if code == 401 {
+			msg, _ = out["error_description"].(string)
+		}
+		if code != tc.code || !strings.Contains(msg, tc.msg) {
 			t.Errorf("%s: %d %v", tc.name, code, out)
+		}
+	}
+}
+
+// Auth refusals carry the public-api.md §2 body and a WWW-Authenticate.
+func TestAuthErrorBody(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		code   int
+		body   string
+		header string
+	}{
+		{fmt.Errorf("%w: bad token", auth.ErrUnauthorized), 401,
+			`{"error":"invalid_token","error_description":"bad token"}`, `Bearer error="invalid_token"`},
+		{&auth.ScopeError{Scope: "dice.write"}, 403,
+			`{"error":"insufficient_scope","error_description":"this token lacks the dice.write scope","scope":"dice.write"}`,
+			`Bearer error="insufficient_scope", scope="dice.write"`},
+	} {
+		s := &server{identify: func(*http.Request, auth.Rules) (auth.Caller, error) { return auth.Caller{}, tc.err }}
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6"}`)))
+		if rec.Code != tc.code || strings.TrimSpace(rec.Body.String()) != tc.body || rec.Header().Get("WWW-Authenticate") != tc.header {
+			t.Errorf("%v: %d %s %q", tc.err, rec.Code, rec.Body, rec.Header().Get("WWW-Authenticate"))
 		}
 	}
 }

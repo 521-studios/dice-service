@@ -103,10 +103,34 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules
 		return c, false
 	case err != nil:
 		log.Printf("auth: %v", err)
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+		var se *auth.ScopeError
+		if errors.As(err, &se) {
+			writeAuthError(w, http.StatusForbidden, authError{Error: "insufficient_scope", Description: "this token lacks the " + se.Scope + " scope", Scope: se.Scope})
+		} else {
+			writeAuthError(w, http.StatusUnauthorized, authError{Error: "invalid_token", Description: strings.TrimPrefix(err.Error(), "unauthorized: ")})
+		}
 		return c, false
 	}
 	return c, true
+}
+
+// authError is a 401 or 403 body (public-api.md §2): error is an RFC 6750
+// code, scope names what's needed on insufficient_scope. Clients read this,
+// not WWW-Authenticate, which a Function URL remaps to
+// x-amzn-remapped-www-authenticate.
+type authError struct {
+	Error       string `json:"error"`
+	Description string `json:"error_description"`
+	Scope       string `json:"scope,omitempty"`
+}
+
+func writeAuthError(w http.ResponseWriter, status int, e authError) {
+	h := `Bearer error="` + e.Error + `"`
+	if e.Scope != "" {
+		h += `, scope="` + e.Scope + `"`
+	}
+	w.Header().Set("WWW-Authenticate", h)
+	writeJSON(w, status, e)
 }
 
 func (s *server) routes() http.Handler {

@@ -28,10 +28,10 @@ func (s *server) rolls(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		return
 	case caller.Kind == auth.Anonymous:
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "sign in to see your roll history"})
+		writeAuthError(w, http.StatusUnauthorized, authError{Error: "invalid_token", Description: "sign in to see your roll history"})
 		return
 	case caller.Kind == auth.Service:
-		writeJSON(w, http.StatusForbidden, errorResponse{Error: "a service token can't read a user's history"})
+		writeAuthError(w, http.StatusForbidden, authError{Error: "insufficient_scope", Description: "a service token can't read a user's history"})
 		return
 	case s.history == nil:
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "roll history isn't kept here"})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,10 @@ func TestIdentify(t *testing.T) {
 			r.Header.Set(k, val)
 		}
 		c, err := id.Identify(r, rules)
+		var se *ScopeError
 		switch {
+		case strings.Contains(tc.name, "without the scope") != errors.As(err, &se):
+			t.Errorf("%s: %v; want a ScopeError only for a missing scope", tc.name, err)
 		case tc.kind == "" && !errors.Is(err, ErrUnauthorized):
 			t.Errorf("%s: got %+v, %v; want refused", tc.name, c, err)
 		case tc.kind != "" && (err != nil || c.Kind != tc.kind):
