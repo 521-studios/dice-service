@@ -60,7 +60,7 @@ func TestCounts(t *testing.T) {
 	}
 	d20 := got["STATS#d20#quantum DAY#2026-12-17"]
 	d6 := got["STATS#d6#csprng DAY#2026-12-17"]
-	dev := got["DEVSTATS#px1 DAY#2026-12-17"]
+	dev := got["DEVSTATS#px1#d6 DAY#2026-12-17"]
 	if len(db.updates) != 4 || d20 == nil || d6 == nil || got["STATS#d6#pixels-521 DAY#2026-12-17"] == nil || dev == nil {
 		t.Fatalf("updates: %v", got)
 	}

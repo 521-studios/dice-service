@@ -74,8 +74,7 @@ func (s *Store) Register(ctx context.Context, sub string, d Device) (Device, err
 		{Put: &types.Put{TableName: aws.String(s.Table), Item: lock, ConditionExpression: aws.String("attribute_not_exists(pk)")}},
 		{Put: &types.Put{TableName: aws.String(s.Table), Item: row, ConditionExpression: aws.String("attribute_not_exists(pk)")}},
 	}})
-	var cancelled *types.TransactionCanceledException
-	if !errors.As(err, &cancelled) {
+	if !conditionFailed(err) {
 		if err != nil {
 			return Device{}, fmt.Errorf("devices: register: %w", err)
 		}
@@ -154,8 +153,7 @@ func (s *Store) Delete(ctx context.Context, sub, id string) error {
 		}},
 		{Delete: &types.Delete{TableName: aws.String(s.Table), Key: userKey(sub, id), ConditionExpression: aws.String("attribute_exists(pk)")}},
 	}})
-	var cancelled *types.TransactionCanceledException
-	if errors.As(err, &cancelled) {
+	if conditionFailed(err) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -166,7 +164,7 @@ func (s *Store) Delete(ctx context.Context, sub, id string) error {
 
 // Owner says who a Pixel belongs to and its sides, for checking a roll.
 func (s *Store) Owner(ctx context.Context, id string) (owner string, sides int, err error) {
-	out, err := s.DB.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.Table), Key: lockKey(id)})
+	out, err := s.DB.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.Table), Key: lockKey(id), ConsistentRead: aws.Bool(true)})
 	if err != nil {
 		return "", 0, fmt.Errorf("devices: owner: %w", err)
 	}
@@ -180,6 +178,27 @@ func (s *Store) Owner(ctx context.Context, id string) (owner string, sides int, 
 	}
 	sides, err = strconv.Atoi(n.Value)
 	return o.Value, sides, err
+}
+
+// conditionFailed says a transaction was cancelled only because a condition
+// didn't hold. A conflict or throttling cancels it too, and that's a retry,
+// not a 404 or 409.
+func conditionFailed(err error) bool {
+	var e *types.TransactionCanceledException
+	if !errors.As(err, &e) {
+		return false
+	}
+	failed := false
+	for _, r := range e.CancellationReasons {
+		switch aws.ToString(r.Code) {
+		case "", "None":
+		case "ConditionalCheckFailed":
+			failed = true
+		default:
+			return false
+		}
+	}
+	return failed
 }
 
 func (s *Store) get(ctx context.Context, sub, id string) (Device, error) {

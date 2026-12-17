@@ -1,7 +1,7 @@
 // Package fairness records every die the service rolls, for the daily
 // fairness job (ej33.5): exact face counts per day, die size and source
 // (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll; a named
-// Pixel also under DEVSTATS#<pixel_id> / DAY#<date>), and each
+// Pixel also under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
 // instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
 // uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
 package fairness
@@ -107,8 +107,9 @@ func (r *Recorder) Record(ctx context.Context, dice []Die) error {
 }
 
 // count adds the roll's faces to each die size and source's day item, and a
-// named Pixel's faces to its own (DEVSTATS#<pixel_id>, which the daily job's
-// STATS# scan doesn't read).
+// named Pixel's faces to its own, DEVSTATS#<pixel_id>#d<sides> (a Pixel
+// re-registered as another size counts as another die). The daily job's
+// STATS# scan doesn't read DEVSTATS#.
 func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 	groups := map[string]map[int]int{}
 	add := func(pk string, face int) {
@@ -120,7 +121,7 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 	for _, d := range dice {
 		add(fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source), d.Face)
 		if d.Device != "" {
-			add("DEVSTATS#"+d.Device, d.Face)
+			add(fmt.Sprintf("DEVSTATS#%s#d%d", d.Device, d.Sides), d.Face)
 		}
 	}
 	for pk, faces := range groups {

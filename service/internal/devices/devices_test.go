@@ -43,10 +43,9 @@ func (f *fake) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteI
 	}
 	for _, it := range in.TransactItems {
 		switch {
-		case it.Put != nil && !f.holds(it.Put.ConditionExpression, nil, key(it.Put.Item)):
-			return nil, &types.TransactionCanceledException{}
-		case it.Delete != nil && !f.holds(it.Delete.ConditionExpression, it.Delete.ExpressionAttributeValues, key(it.Delete.Key)):
-			return nil, &types.TransactionCanceledException{}
+		case it.Put != nil && !f.holds(it.Put.ConditionExpression, nil, key(it.Put.Item)),
+			it.Delete != nil && !f.holds(it.Delete.ConditionExpression, it.Delete.ExpressionAttributeValues, key(it.Delete.Key)):
+			return nil, cancelled("ConditionalCheckFailed")
 		}
 	}
 	for _, it := range in.TransactItems {
@@ -57,6 +56,14 @@ func (f *fake) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteI
 		}
 	}
 	return &dynamodb.TransactWriteItemsOutput{}, nil
+}
+
+func cancelled(codes ...string) error {
+	e := &types.TransactionCanceledException{}
+	for _, c := range codes {
+		e.CancellationReasons = append(e.CancellationReasons, types.CancellationReason{Code: aws.String(c)})
+	}
+	return e
 }
 
 func (f *fake) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
@@ -183,5 +190,42 @@ func TestStoreErrors(t *testing.T) {
 	}
 	if _, _, err := s.Owner(ctx, "p"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("owner: %v", err)
+	}
+}
+
+// A transaction cancelled by throttling or a conflict is a retry, never
+// "taken" or "not registered".
+func TestCancelledForOtherReasons(t *testing.T) {
+	ctx := context.Background()
+	for _, codes := range [][]string{{"ThrottlingError", "None"}, {"None", "TransactionConflict"}, {"ConditionalCheckFailed", "ThrottlingError"}, nil} {
+		s, f := newStore()
+		f.err = cancelled(codes...)
+		if _, err := s.Register(ctx, "a", Device{PixelID: "p", Sides: 20}); err == nil || errors.Is(err, ErrTaken) {
+			t.Errorf("register %v: %v", codes, err)
+		}
+		if err := s.Delete(ctx, "a", "p"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("delete %v: %v", codes, err)
+		}
+	}
+}
+
+func TestMalformedRows(t *testing.T) {
+	ctx := context.Background()
+	s, f := newStore()
+	f.rows[[2]string{"DEVICE#p", "DEVICE"}] = map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: "DEVICE#p"}, "sk": &types.AttributeValueMemberS{Value: "DEVICE"}}
+	if _, _, err := s.Owner(ctx, "p"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("owner of a lock row without owner: %v", err)
+	}
+	for name, row := range map[string]map[string]types.AttributeValue{
+		"no name":   {"sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
+		"bad sides": {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "x"}, "registered_at": &types.AttributeValueMemberS{Value: "2026-12-17T12:00:00Z"}},
+		"bad time":  {"name": &types.AttributeValueMemberS{Value: "n"}, "sides": &types.AttributeValueMemberN{Value: "20"}, "registered_at": &types.AttributeValueMemberS{Value: "noon"}},
+	} {
+		s, f := newStore()
+		row["pk"], row["sk"] = &types.AttributeValueMemberS{Value: "USER#a"}, &types.AttributeValueMemberS{Value: "DEVICE#p"}
+		f.rows[[2]string{"USER#a", "DEVICE#p"}] = row
+		if _, err := s.List(ctx, "a"); err == nil {
+			t.Errorf("list with %s: no error", name)
+		}
 	}
 }
