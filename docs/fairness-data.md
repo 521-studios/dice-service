@@ -1,6 +1,6 @@
 # Fairness data
 
-Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series (see [build-your-own-client.md](build-your-own-client.md)).
+Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series, and `/fairness/export/<date>/<file>` redirects to a short-lived download link for an export (see [build-your-own-client.md](build-your-own-client.md)). `/dice/fairness` charts them.
 
 | Object | What it holds |
 |---|---|
@@ -20,6 +20,7 @@ One entry per die size and source (`d1` is skipped: it can't be unfair):
   - the G-test, from 20 expected per face (below that its p runs small on a fair die)
   - `fair_within_pct`, the 5σ precision reached (±x% of 1/sides)
   - `outside_5sigma`: faces whose exact binomial p is below a 5σ deviation's (5.7e-7).
+  - `band_5sigma`: `[lo, hi]`, the counts (inclusive) that test passes. A face is in `outside_5sigma` exactly when its count is outside it.
 - `sequences`, for the day: `streams`, `faces`, and `short_streams` (under 100 faces, not tested). `tests` holds the runs test and autocorrelation at lags 1–20. Each p is the smallest over the streams times their number (Bonferroni), so it reads like one test's p. `autocorrelation_r` is weighted by stream length.
 
 The order tests run per stream, never across streams. Each server instance rolls its own stream, and order is exact only within one. A recycled instance can lose up to a minute's faces before they're saved. So the counts are exact, and the sequences are a large sample of them.

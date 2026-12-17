@@ -2,18 +2,77 @@ package api
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/521studios/dice-service/internal/fairness"
 )
 
-// Stats serves the fairness job's public JSON; fairness.Reader is one.
+// Stats serves the fairness job's public JSON and links to its raw
+// exports; fairness.Reader is one.
 type Stats interface {
 	Get(ctx context.Context, key string) ([]byte, error)
+	URL(ctx context.Context, key string) (string, error)
+}
+
+//go:embed page
+var page embed.FS
+
+// fairnessPage is GET /dice/fairness (and its .js and .css): the public
+// stats page. It reads the routes below from the same host.
+func fairnessPage(w http.ResponseWriter, r *http.Request) {
+	name, ctype := "page/index.html", "text/html; charset=utf-8"
+	switch r.URL.Path {
+	case "/dice/fairness.js":
+		name, ctype = "page/fairness.js", "text/javascript; charset=utf-8"
+	case "/dice/fairness.css":
+		name, ctype = "page/fairness.css", "text/css; charset=utf-8"
+	}
+	body, err := page.ReadFile(name)
+	if err != nil {
+		log.Printf("fairness page: %v", err)
+		http.Error(w, "page missing", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	cacheable(w)
+	if _, err := w.Write(body); err != nil {
+		log.Printf("fairness page: write: %v", err)
+	}
+}
+
+// exportFile is the raw exports the job writes under export/<date>/.
+var exportFile = regexp.MustCompile(`^(counts\.csv|sequences/d[0-9]{1,4}-[a-z0-9-]{1,20}\.bin\.gz)$`)
+
+// fairnessExport is GET /api/dice/fairness/export/{date}/{file...}: a
+// redirect to a signed link to that raw export, good for a few minutes.
+// The link isn't checked first: a date with no export is S3's own 403.
+func (s *server) fairnessExport(w http.ResponseWriter, r *http.Request) {
+	date, file := r.PathValue("date"), r.PathValue("file")
+	if _, err := time.Parse(time.DateOnly, date); err != nil || !exportFile.MatchString(file) {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "no such export"})
+		return
+	}
+	if s.fairStats == nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "fairness stats aren't published here"})
+		return
+	}
+	u, err := s.fairStats.URL(r.Context(), "export/"+date+"/"+file)
+	if err != nil {
+		log.Printf("fairness: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, u, http.StatusFound)
 }
 
 // stats reads key for a public fairness route, writing the 404 or 503

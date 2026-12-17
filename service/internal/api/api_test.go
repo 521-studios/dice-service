@@ -100,7 +100,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 	for _, line := range strings.Split(string(openapi), "\n") {
 		switch {
 		case strings.HasPrefix(line, "  /api/dice/"):
-			path = strings.ReplaceAll(strings.TrimSuffix(strings.TrimSpace(line), ":"), "{die}", "d20")
+			path = strings.NewReplacer("{die}", "d20", "{date}", "2026-12-17", "{file}", "counts.csv").Replace(strings.TrimSuffix(strings.TrimSpace(line), ":"))
 		case path != "" && (line == "    get:" || line == "    post:"):
 			n++
 			method := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(line), ":"))
@@ -111,8 +111,8 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 7 {
-		t.Errorf("found %d operations in openapi.yaml, want 7: update this test with the spec", n)
+	if n != 8 {
+		t.Errorf("found %d operations in openapi.yaml, want 8: update this test with the spec", n)
 	}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))

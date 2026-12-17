@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dice fairness · 521 Studios</title>
+<meta name="description" content="Every die rolled through 521's dice service is counted and tested each day. The counts, the tests and the raw data.">
+<link rel="stylesheet" href="/dice/fairness.css">
+<script src="/dice/fairness.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="intro">
+    <h1>Are our dice fair?</h1>
+    <p class="lede">Every die rolled through 521's dice service is counted. Each night we test the counts and publish them here with the raw data. Nothing is smoothed or sampled.</p>
+    <p class="asof" id="asof"></p>
+  </header>
+
+  <div class="filters" role="radiogroup" aria-label="Die size" id="dice"></div>
+  <p id="status" class="status" role="status"></p>
+  <div id="panels" class="panels"></div>
+
+  <section class="notes" aria-labelledby="raw-h">
+    <h2 id="raw-h">Raw data</h2>
+    <p>Check our work. The links below are the same data this page draws. For an earlier day, change the date in a link.</p>
+    <ul id="downloads" class="downloads"></ul>
+    <p>A roll-order file is gzip. Inside are the day's server streams, one after another. Each stream is a 32-bit big-endian count, then that many faces as 16-bit big-endian numbers, in the order they were rolled. The API is described in <a href="/api/dice/openapi.yaml">openapi.yaml</a>.</p>
+  </section>
+
+  <section class="notes" aria-labelledby="how-h">
+    <h2 id="how-h">How we test</h2>
+    <dl class="how">
+      <dt>Where the randomness comes from</dt>
+      <dd><strong>Quantum</strong> numbers come from the Australian National University's quantum random number service, which measures vacuum fluctuations. We fetch them ahead of time and use each one once. When that pool runs dry, the server's cryptographic generator (<strong>CSPRNG</strong>) takes over. <strong>Physical dice</strong>, such as Bluetooth Pixels, are read by the player's own device. We can't check those, so they're marked self-reported.</dd>
+      <dt>Turning numbers into faces</dt>
+      <dd>Each face comes from a 16-bit number. Numbers past the last whole set of faces are thrown away and redrawn, so no face is favoured. We test that this is exact for every die from d1 to d1000.</dd>
+      <dt>Do the counts fit a fair die?</dt>
+      <dd>The chi-squared and Kolmogorov–Smirnov tests start once there are five expected rolls per face. Each gives a p-value: how often a fair die would look at least this uneven. On a fair die, p lands anywhere between 0 and 1, so small values turn up by chance. Each day's test covers every roll so far, so a low p can linger for days before it washes out. We sound the alarm only below one in a million.</dd>
+      <dt>The 5σ band</dt>
+      <dd>Each face's count is checked with an exact binomial test at five standard deviations (5σ). The shaded band is the counts that pass, and it narrows as rolls add up. "Fair to within" sums up the same 5σ precision as one number: how closely we've shown each face comes up 1 time in N.</dd>
+      <dt>Order, not just counts</dt>
+      <dd>A die can have perfect counts and still follow a pattern, such as high, low, high, low. Each day we run a runs test and check correlation between rolls 1 to 20 apart, within each server's stream of rolls.</dd>
+      <dt>Nothing is pooled</dt>
+      <dd>Each source is counted and tested on its own. When one roll mixes sources, each die counts under the source it came from. Physical dice are self-reported, so they don't count toward our alarm: a real die is allowed to be biased.</dd>
+    </dl>
+  </section>
+</main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</body>
+</html>

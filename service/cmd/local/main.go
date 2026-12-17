@@ -2,15 +2,21 @@
 // compose or go run), on :8094 by default. Dice come from crypto/rand: the
 // quantum pool and the ANU refill never run locally. Auth reads the same env
 // as the Lambda; with TABLE set, signed-in rolls keep history in that table.
+// With FAIRNESS_DIR set, the fairness routes and /dice/fairness read the
+// job's objects from that directory (latest.json, history.json, export/).
 package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"github.com/521studios/dice-service/internal/api"
+	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -28,7 +34,12 @@ func main() {
 		}
 		hist = &history.Store{DB: dynamodb.NewFromConfig(cfg), Table: table}
 	}
-	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, nil, nil, nil)
+	var stats api.Stats
+	dir := os.Getenv("FAIRNESS_DIR")
+	if dir != "" {
+		stats = dirStats(dir)
+	}
+	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, nil, nil, stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
@@ -38,8 +49,29 @@ func main() {
 	}
 	log.Printf("dice-service listening on :%s", port)
 	// There's no CloudFront locally, so add the origin header it would.
-	log.Fatal(http.ListenAndServe(":"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	if dir != "" {
+		mux.Handle("/local-fairness/", http.StripPrefix("/local-fairness/", http.FileServer(http.Dir(dir))))
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(api.OriginVerifyHeader, originVerify)
 		h.ServeHTTP(w, r)
-	})))
+	})
+	log.Fatal(http.ListenAndServe(":"+port, mux))
+}
+
+// dirStats serves the fairness objects from a directory, as the bucket's
+// fairness/ prefix would.
+type dirStats string
+
+func (d dirStats) Get(_ context.Context, key string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(string(d), key))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fairness.ErrNotFound
+	}
+	return b, err
+}
+
+func (d dirStats) URL(_ context.Context, key string) (string, error) {
+	return "/local-fairness/" + key, nil
 }

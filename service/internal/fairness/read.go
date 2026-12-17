@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
@@ -43,6 +44,26 @@ type BlobReader interface {
 	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 }
 
+// Presigner signs a download link; s3.PresignClient is one.
+type Presigner interface {
+	PresignGetObject(context.Context, *s3.GetObjectInput, ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
+}
+
+// LinkFor is how long a signed export link works.
+const LinkFor = 5 * time.Minute
+
+// URL signs a link to fairness/<key>, for the raw exports. Presign must be set.
+func (r *Reader) URL(ctx context.Context, key string) (string, error) {
+	if r.Presign == nil {
+		return "", errors.New("fairness: no presigner")
+	}
+	req, err := r.Presign.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(r.bucket), Key: aws.String("fairness/" + key)}, s3.WithPresignExpires(LinkFor))
+	if err != nil {
+		return "", fmt.Errorf("fairness: sign %s: %w", key, err)
+	}
+	return req.URL, nil
+}
+
 // Reader serves the public objects, cached per instance for CacheFor: they
 // change once a day. The cache lives in a one-slot channel, so there's no
 // lock. ponytail: a fetch holds the slot, so concurrent misses on one
@@ -53,6 +74,7 @@ type Reader struct {
 	now     func() time.Time
 	timeout time.Duration // per fetch
 	cache   chan map[string]cached
+	Presign Presigner // for URL
 }
 
 type cached struct {

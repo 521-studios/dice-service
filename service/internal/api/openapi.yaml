@@ -121,7 +121,7 @@ components:
       description: >-
         One entry per die size and source (never pooled). day and cumulative hold n, faces (faces[i] is
         face i+1) and, from 5 expected per face, tests (chi_squared, ks, g from 20 per face,
-        fair_within_pct, outside_5sigma). sequences holds the day's runs and autocorrelation tests. See
+        fair_within_pct, outside_5sigma, band_5sigma). sequences holds the day's runs and autocorrelation tests. See
         docs/fairness-data.md.
       required: [date, dice]
       properties:
@@ -248,6 +248,21 @@ paths:
                         fair_within_pct: {type: [number, "null"]}
         "400": {description: Bad from, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "404": {description: No history has been written yet, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/fairness/export/{date}/{file}:
+    get:
+      summary: A raw export file (redirects to a signed download link)
+      description: >-
+        Redirects to a link that works for 5 minutes. file is counts.csv or
+        sequences/<die>-<source>.bin.gz (the format is in the build-your-own-client
+        guide). A day or file the job didn't write ends at the storage's own 403.
+      security: [{}]
+      parameters:
+        - {name: date, in: path, required: true, schema: {type: string, format: date}}
+        - {name: file, in: path, required: true, schema: {type: string, example: counts.csv}}
+      responses:
+        "302": {description: The signed link is in Location}
+        "404": {description: Not an export name, or not published here, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness/{die}:
     get:
