@@ -44,3 +44,9 @@ variable "anu_monthly_cap" {
   type        = number
   default     = 15
 }
+
+variable "alarm_email" {
+  description = "Emailed when the entropy-empty alarm fires or clears. Empty: the alarm has no action. From the repo variable ALARM_EMAIL."
+  type        = string
+  default     = ""
+}

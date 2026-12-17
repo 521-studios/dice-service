@@ -254,8 +254,21 @@ resource "aws_lambda_permission" "entropy_daily" {
 }
 
 # The daily run logs ENTROPY_EMPTY when the pool is still empty after its
-# refill attempt. ponytail: no alarm action; there's no SNS topic in this
-# account yet (same as auth-service). Add alarm_actions when one exists.
+# refill attempt; with alarm_email set, that emails it (auth-service's
+# pattern). The subscription needs its confirmation link clicked once.
+resource "aws_sns_topic" "alarms" {
+  count = var.alarm_email == "" ? 0 : 1
+  name  = "${local.name}-alarms"
+  tags  = local.tags
+}
+
+resource "aws_sns_topic_subscription" "alarms" {
+  count     = var.alarm_email == "" ? 0 : 1
+  topic_arn = aws_sns_topic.alarms[0].arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}
+
 resource "aws_cloudwatch_log_metric_filter" "entropy_empty" {
   name           = "${local.name}-entropy-empty"
   log_group_name = aws_cloudwatch_log_group.api.name
@@ -278,5 +291,7 @@ resource "aws_cloudwatch_metric_alarm" "entropy_empty" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
+  alarm_actions       = aws_sns_topic.alarms[*].arn
+  ok_actions          = aws_sns_topic.alarms[*].arn
   tags                = local.tags
 }
