@@ -121,7 +121,7 @@ components:
       description: >-
         One entry per die size and source (never pooled). day and cumulative hold n, faces (faces[i] is
         face i+1) and, from 5 expected per face, tests (chi_squared, ks, g from 20 per face,
-        fair_within_pct, outside_5sigma). sequences holds the day's runs and autocorrelation tests. See
+        fair_within_pct, outside_5sigma, band_5sigma). sequences holds the day's runs and autocorrelation tests. See
         docs/fairness-data.md.
       required: [date, dice]
       properties:
