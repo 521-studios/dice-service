@@ -303,7 +303,7 @@ resource "aws_cloudwatch_metric_alarm" "entropy_empty" {
 # ─── Daily fairness job (ej33.5) ─────────────────────────────────────────────
 # Its own function from the same zip (JOB=fairness), for a timeout the API
 # shouldn't have. At 00:30 UTC it tests yesterday's dice and writes
-# fairness/latest.json, history/<date>.json and export/<date>/… here.
+# fairness/latest.json, fairness/history/<date>.json and fairness/export/<date>/… here.
 # 521-infra's boundary allows exactly this bucket and function name.
 resource "aws_s3_bucket" "fairness" {
   bucket        = "521studios-${local.name}-fairness"
@@ -401,7 +401,7 @@ resource "aws_cloudwatch_metric_alarm" "fairness" {
 # visible instead of leaving latest.json silently stale.
 resource "aws_cloudwatch_metric_alarm" "fairness_errors" {
   alarm_name          = "${local.name}-fairness-errors"
-  alarm_description   = "The daily fairness job failed (after Lambda's retries). Its log, /aws/lambda/${local.name}-fairness, has the error."
+  alarm_description   = "The daily fairness job failed. Its log, /aws/lambda/${local.name}-fairness, has the error."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.fairness.function_name }

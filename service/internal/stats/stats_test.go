@@ -158,8 +158,16 @@ func TestBinomialExact(t *testing.T) {
 	near(t, "q=.2 k=1", BinomialExact(1, 10, 0.2), 0.7516192768, 1e-12)
 	near(t, "q=.2 k=3", BinomialExact(3, 10, 0.2), 0.6444009472, 1e-12)
 	near(t, "q=.2 k=5", BinomialExact(5, 10, 0.2), 0.0655869952, 1e-12)
-	if p := BinomialExact(1, 0, 0.5); p != 0 {
-		t.Errorf("no trials p = %g", p)
+	// Far from the mean the lower tail sums many slowly shrinking terms
+	// (exact rational sum).
+	near(t, "k=450", BinomialExact(450, 1000, 0.5), 0.0017305360849763176, 1e-12)
+	for _, c := range []struct {
+		k, n    int
+		q, want float64
+	}{{1, 0, 0.5, 0}, {50, 50, 1, 1}, {49, 50, 1, 0}, {0, 50, 0, 1}, {1, 50, 0, 0}, {1, 5, 1.5, 0}, {1, 5, -0.5, 0}} {
+		if p := BinomialExact(c.k, c.n, c.q); p != c.want {
+			t.Errorf("BinomialExact(%d, %d, %g) = %g, want %g", c.k, c.n, c.q, p, c.want)
+		}
 	}
 }
 

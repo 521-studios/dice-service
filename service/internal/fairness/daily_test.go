@@ -312,7 +312,10 @@ func TestCountsMinimums(t *testing.T) {
 	if c.Tests == nil || c.Tests.G != nil {
 		t.Errorf("at 5 per face: chi-squared yes, G no: %+v", c.Tests)
 	}
-	c = counts([]int{20, 20, 20, 20, 20, 21}, 6)
+	if c := counts([]int{20, 20, 20, 20, 20, 19}, 6); c.Tests.G != nil {
+		t.Errorf("G under 20 per face: %+v", c.Tests.G)
+	}
+	c = counts([]int{20, 20, 20, 20, 21, 19}, 6) // exactly 20 per face expected
 	if c.Tests == nil || c.Tests.G == nil {
 		t.Fatalf("at 20 per face G runs: %+v", c.Tests)
 	}
@@ -348,9 +351,24 @@ func TestBiasedFaceOutside5SigmaExact(t *testing.T) {
 	for i := range faces {
 		faces[i] = 5
 	}
-	faces[0] = 25
-	if got := counts(faces, 1000).Tests.Outside5Sigma; len(got) != 1 || got[0] != 1 {
-		t.Errorf("outside 5σ: %v", got)
+	// Exact two-sided p (rational sums): 20 is 6.8e-7, inside 5σ's 5.7e-7;
+	// 21 is 1.6e-7, outside.
+	for count, outside := range map[int]bool{20: false, 21: true, 25: true} {
+		for i := range faces {
+			faces[i] = 5
+		}
+		faces[0] = count
+		for i := 1; i <= count-5; i++ { // keep n = 5000
+			faces[i]--
+		}
+		c := counts(faces, 1000)
+		if c.N != 5000 {
+			t.Fatalf("n = %d", c.N)
+		}
+		got := c.Tests.Outside5Sigma
+		if (len(got) > 0 && got[0] == 1) != outside {
+			t.Errorf("face 1 seen %d times: outside 5σ = %v", count, got)
+		}
 	}
 }
 

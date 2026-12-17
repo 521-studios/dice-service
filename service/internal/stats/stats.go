@@ -152,7 +152,13 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 // with success probability q: twice the smaller tail, capped at 1. The
 // normal approximation (BinomialZ) is badly skewed when nq is small.
 func BinomialExact(k, n int, q float64) float64 {
-	if n <= 0 || k < 0 || k > n || q <= 0 || q >= 1 {
+	if n <= 0 || k < 0 || k > n || q < 0 || q > 1 {
+		return 0
+	}
+	if q == 0 || q == 1 { // a certain outcome: only that k is possible
+		if k == int(q)*n {
+			return 1
+		}
 		return 0
 	}
 	lf := func(x int) float64 { v, _ := math.Lgamma(float64(x) + 1); return v }

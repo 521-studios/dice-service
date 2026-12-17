@@ -396,7 +396,7 @@ func (j *Job) write(ctx context.Context, s Snapshot) error {
 		}
 		gz, err := packStreams(d.Sequences.streams)
 		if err != nil {
-			return err
+			return fmt.Errorf("fairness: pack %s %s: %w", d.Die, d.Source, err)
 		}
 		if err := j.put(ctx, prefix+"sequences/"+d.Die+"-"+d.Source+".bin.gz", "application/gzip", gz); err != nil {
 			return err
