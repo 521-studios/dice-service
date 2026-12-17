@@ -4,9 +4,9 @@ The 521 dice roller as a service: anyone rolls, every app calls it, and fairness
 
 ## Layout
 ```
-service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no pool or ANU); `docker compose up` runs it under air
+service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no pool or ANU); `docker compose up` runs it under air. FAIRNESS_DIR=<dir of latest.json, history.json, export/> serves the fairness routes and page from files
 service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
-service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served)
+service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served); page/ is the public /dice/fairness page (embedded; no dependencies, CSP 'self')
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot, history.json series + exports, FAIRNESS_ALARM; read.go serves them to the public GET /api/dice/fairness… routes (5-min instance cache)
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)

@@ -151,6 +151,10 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/dice/fairness", s.fairnessLatest)
 	mux.HandleFunc("GET /api/dice/fairness/history", s.fairnessHistory)
 	mux.HandleFunc("GET /api/dice/fairness/{die}", s.fairnessDie)
+	mux.HandleFunc("GET /api/dice/fairness/export/{date}/{file...}", s.fairnessExport)
+	mux.HandleFunc("GET /dice/fairness", fairnessPage)
+	mux.HandleFunc("GET /dice/fairness.js", fairnessPage)
+	mux.HandleFunc("GET /dice/fairness.css", fairnessPage)
 	mux.HandleFunc("GET /api/dice/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/yaml")
 		if _, err := w.Write(openapi); err != nil {

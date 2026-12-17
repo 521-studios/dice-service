@@ -72,6 +72,9 @@ Every die rolled is counted and tested daily. These routes need no sign-in and a
 - `GET /api/dice/fairness`: the newest snapshot, every die size and source
 - `GET /api/dice/fairness/d20?source=quantum`: one die size; `source` is optional
 - `GET /api/dice/fairness/history?die=d20&source=quantum&from=2026-12-01`: the cumulative results day by day; every filter is optional
+- `GET /api/dice/fairness/export/2026-12-17/counts.csv` (or `sequences/d20-quantum.bin.gz`): a redirect to that day's raw export, with a link that works for 5 minutes
+
+The same data is charted at `/dice/fairness` on the same host.
 
 [fairness-data.md](fairness-data.md) explains the fields, and how to download and re-check the raw data.
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/stats"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -516,5 +517,34 @@ func TestReaderFetchTimeout(t *testing.T) {
 		}
 	case <-time.After(time.Second): // well under fetchTimeout, so r.timeout must be what's used
 		t.Fatal("a hung fetch wasn't bounded")
+	}
+}
+
+type fakePresign struct {
+	in      *s3.GetObjectInput
+	expires time.Duration
+}
+
+func (f *fakePresign) PresignGetObject(_ context.Context, in *s3.GetObjectInput, opts ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	f.in = in
+	var o s3.PresignOptions
+	for _, fn := range opts {
+		fn(&o)
+	}
+	f.expires = o.Expires
+	return &v4.PresignedHTTPRequest{URL: "https://s3.example/signed"}, nil
+}
+
+func TestReaderURL(t *testing.T) {
+	r := NewReader(&fakeS3{}, "bkt")
+	if _, err := r.URL(context.Background(), "export/2026-12-17/counts.csv"); err == nil {
+		t.Error("URL without a presigner")
+	}
+	p := &fakePresign{}
+	r.Presign = p
+	u, err := r.URL(context.Background(), "export/2026-12-17/counts.csv")
+	if err != nil || u != "https://s3.example/signed" || aws.ToString(p.in.Bucket) != "bkt" ||
+		aws.ToString(p.in.Key) != "fairness/export/2026-12-17/counts.csv" || p.expires != LinkFor {
+		t.Errorf("%q %v: %+v, %v", u, err, p.in, p.expires)
 	}
 }

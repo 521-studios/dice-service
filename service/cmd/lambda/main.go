@@ -74,7 +74,10 @@ func main() {
 	db := dynamodb.NewFromConfig(awsCfg)
 	var stats api.Stats // nil: the fairness routes 404
 	if bucket := os.Getenv("FAIRNESS_BUCKET"); bucket != "" {
-		stats = fairness.NewReader(s3.NewFromConfig(awsCfg), bucket)
+		c := s3.NewFromConfig(awsCfg)
+		r := fairness.NewReader(c, bucket)
+		r.Presign = s3.NewPresignClient(c)
+		stats = r
 	}
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
 	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
