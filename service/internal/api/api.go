@@ -97,6 +97,7 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "sign-in is unavailable; try again shortly"})
 		return c, false
 	case err != nil:
+		log.Printf("auth: %v", err)
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
 		return c, false
 	}

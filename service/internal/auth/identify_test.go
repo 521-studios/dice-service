@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -155,5 +157,23 @@ func TestIdentifyIssuerDown(t *testing.T) {
 		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
 			t.Errorf("%s: %v, want ErrUnavailable only", name, err)
 		}
+	}
+}
+
+// Discovery works but the keys can't be fetched: still ErrUnavailable.
+func TestIdentifyJWKSDown(t *testing.T) {
+	tp := newTestProvider(t)
+	defer tp.close()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	v, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, JWKSURL: dead.URL + "/keys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+tp.mint(t, nil))
+	_, err = Identifier{Users: v}.Identify(r, Rules{UserAudiences: []string{"encounter-builder-web"}})
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
+		t.Errorf("%v, want ErrUnavailable only", err)
 	}
 }

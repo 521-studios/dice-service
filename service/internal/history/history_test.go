@@ -55,7 +55,7 @@ func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dyna
 	for sk := range f.rows[pk] {
 		sks = append(sks, sk)
 	}
-	desc := !aws.ToBool(in.ScanIndexForward)
+	desc := in.ScanIndexForward != nil && !*in.ScanIndexForward // DynamoDB defaults to ascending
 	sort.Strings(sks)
 	if desc {
 		slices.Reverse(sks)
