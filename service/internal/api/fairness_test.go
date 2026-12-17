@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/521studios/dice-service/internal/fairness"
@@ -57,7 +58,7 @@ func TestFairnessRoutes(t *testing.T) {
 		{"/api/dice/fairness", 200, "dice", 3, true},
 		{"/api/dice/fairness/d20", 200, "dice", 2, true},
 		{"/api/dice/fairness/d20?source=csprng", 200, "dice", 1, true},
-		{"/api/dice/fairness/d8", 404, "", 0, true},
+		{"/api/dice/fairness/d8", 404, "", 0, false},
 		{"/api/dice/fairness/history", 200, "days", 3, true},
 		{"/api/dice/fairness/history?die=d20&source=quantum", 200, "days", 2, true},
 		{"/api/dice/fairness/history?from=2026-12-16", 200, "days", 2, true},
@@ -85,10 +86,28 @@ func TestFairnessUnavailable(t *testing.T) {
 			}
 		}
 	}
-	s := &server{identify: anonymous, fairStats: fakeStats{fairness.LatestKey: "boom", fairness.HistoryKey: "{not json"}}
-	for _, path := range []string{"/api/dice/fairness", "/api/dice/fairness/d20", "/api/dice/fairness/history"} {
-		if code, _, _ := get(t, s, path); code != 503 {
-			t.Errorf("%s with a failed read or bad JSON: %d", path, code)
+	for _, stats := range []fakeStats{
+		{fairness.LatestKey: "boom", fairness.HistoryKey: "boom"},
+		{fairness.LatestKey: "{not json", fairness.HistoryKey: "{not json"},
+	} {
+		s := &server{identify: anonymous, fairStats: stats}
+		for _, path := range []string{"/api/dice/fairness/d20", "/api/dice/fairness/history"} {
+			if code, cache, _ := get(t, s, path); code != 503 || cache != "" {
+				t.Errorf("%s with %v: %d %q", path, stats, code, cache)
+			}
 		}
+	}
+	if code, _, _ := get(t, &server{identify: anonymous, fairStats: fakeStats{fairness.LatestKey: "boom"}}, "/api/dice/fairness"); code != 503 {
+		t.Errorf("latest with a failed read: %d", code)
+	}
+}
+
+// An empty filter result is [], never null: clients read an array.
+func TestFairnessEmptyArrays(t *testing.T) {
+	s := &server{identify: anonymous, fairStats: fakeStats{fairness.HistoryKey: series}}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/fairness/history?die=d6", nil))
+	if !strings.Contains(rec.Body.String(), `"days":[]`) {
+		t.Errorf("empty history: %s", rec.Body)
 	}
 }

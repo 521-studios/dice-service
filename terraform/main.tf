@@ -173,7 +173,7 @@ resource "aws_lambda_function" "api" {
       USER_AUDIENCES          = join(",", var.user_audiences)
       ANU_SECRET_ID           = data.aws_secretsmanager_secret.anu.arn
       ANU_MONTHLY_CAP         = var.anu_monthly_cap
-      FAIRNESS_BUCKET         = aws_s3_bucket.fairness.bucket # GET /api/dice/fairness…
+      FAIRNESS_BUCKET         = aws_s3_bucket.fairness.bucket
     }
   }
 

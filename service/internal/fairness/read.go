@@ -62,6 +62,8 @@ type cached struct {
 // CacheFor is how long the reader keeps an object.
 const CacheFor = 5 * time.Minute
 
+const fetchTimeout = 3 * time.Second
+
 // NewReader returns a reader of bucket's fairness/ objects.
 func NewReader(s3 BlobReader, bucket string) *Reader {
 	r := &Reader{s3: s3, bucket: bucket, now: time.Now, cache: make(chan map[string]cached, 1)}
@@ -82,7 +84,10 @@ func (r *Reader) Get(ctx context.Context, key string) ([]byte, error) {
 	if hit, ok := c[key]; ok && r.now().Sub(hit.at) < CacheFor {
 		return hit.body, nil
 	}
-	body, err := getObject(ctx, r.s3, r.bucket, "fairness/"+key)
+	// A hung read holds the slot for every request on this instance: bound it.
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	body, err := getObject(fetchCtx, r.s3, r.bucket, "fairness/"+key)
 	if err != nil {
 		return nil, err
 	}

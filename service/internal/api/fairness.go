@@ -33,9 +33,11 @@ func (s *server) stats(w http.ResponseWriter, ctx context.Context, key string) (
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
 		return nil, false
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
 	return body, true
 }
+
+// cacheable marks a 200: the objects change once a day. Errors aren't cached.
+func cacheable(w http.ResponseWriter) { w.Header().Set("Cache-Control", "public, max-age=300") }
 
 // fairnessLatest is GET /api/dice/fairness: the newest snapshot.
 func (s *server) fairnessLatest(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +46,7 @@ func (s *server) fairnessLatest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	cacheable(w)
 	if _, err := w.Write(body); err != nil {
 		log.Printf("fairness: write: %v", err)
 	}
@@ -73,6 +76,7 @@ func (s *server) fairnessDie(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "no results for that die and source"})
 		return
 	}
+	cacheable(w)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -101,5 +105,6 @@ func (s *server) fairnessHistory(w http.ResponseWriter, r *http.Request) {
 			out.Days = append(out.Days, d)
 		}
 	}
+	cacheable(w)
 	writeJSON(w, http.StatusOK, out)
 }
