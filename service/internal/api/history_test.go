@@ -131,6 +131,13 @@ func TestRollsList(t *testing.T) {
 			t.Errorf("%s: %d (limit %d) %s", tc.name, rec.Code, tc.h.gotLimit, rec.Body)
 			continue
 		}
+		if code := map[int]string{401: "invalid_token", 403: "insufficient_scope"}[tc.code]; code != "" {
+			var e authError
+			if json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error != code || e.Description == "" ||
+				!strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), `Bearer error="`+code+`"`) {
+				t.Errorf("%s: auth error %s %q", tc.name, rec.Body, rec.Header().Get("WWW-Authenticate"))
+			}
+		}
 		if tc.code != 200 {
 			continue
 		}
