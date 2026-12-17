@@ -120,8 +120,12 @@ resource "aws_iam_role_policy_attachment" "basic" {
 
 data "aws_iam_policy_document" "lambda" {
   statement {
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem", "dynamodb:Scan"]
     resources = [aws_dynamodb_table.dice.arn]
+  }
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.fairness.arn}/fairness/*"]
   }
   statement {
     actions   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
@@ -287,6 +291,104 @@ resource "aws_cloudwatch_metric_alarm" "entropy_empty" {
   metric_name         = "EntropyEmpty"
   statistic           = "Sum"
   period              = 86400 # stays in alarm until the next daily check
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = aws_sns_topic.alarms[*].arn
+  ok_actions          = aws_sns_topic.alarms[*].arn
+  tags                = local.tags
+}
+
+# ─── Daily fairness job (ej33.5) ─────────────────────────────────────────────
+# Its own function from the same zip (JOB=fairness), for a timeout the API
+# shouldn't have. At 00:30 UTC it tests yesterday's dice and writes
+# fairness/latest.json, history/<date>.json and export/<date>/… here, plus
+# FAIRNESS/SNAP#<date> in the table. 521-infra's boundary allows exactly this
+# bucket and function name.
+resource "aws_s3_bucket" "fairness" {
+  bucket        = "521studios-${local.name}-fairness"
+  force_destroy = var.env != "production"
+  tags          = local.tags
+}
+
+resource "aws_s3_bucket_public_access_block" "fairness" {
+  bucket                  = aws_s3_bucket.fairness.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_cloudwatch_log_group" "fairness" {
+  name              = "/aws/lambda/${local.name}-fairness"
+  retention_in_days = 14
+  tags              = local.tags
+}
+
+resource "aws_lambda_function" "fairness" {
+  function_name    = "${local.name}-fairness"
+  role             = aws_iam_role.lambda.arn
+  filename         = var.lambda_zip_path
+  source_code_hash = filebase64sha256(var.lambda_zip_path)
+  handler          = "bootstrap"
+  runtime          = "provided.al2023"
+  architectures    = ["arm64"]
+  memory_size      = 1024
+  timeout          = 300
+
+  environment {
+    variables = {
+      JOB             = "fairness"
+      TABLE           = aws_dynamodb_table.dice.name
+      FAIRNESS_BUCKET = aws_s3_bucket.fairness.bucket
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.fairness]
+  tags       = local.tags
+}
+
+resource "aws_cloudwatch_event_rule" "fairness_daily" {
+  name                = "${local.name}-fairness-daily"
+  description         = "Test yesterday's dice for fairness; write the snapshot and exports"
+  schedule_expression = "cron(30 0 * * ? *)"
+  tags                = local.tags
+}
+
+resource "aws_cloudwatch_event_target" "fairness_daily" {
+  rule = aws_cloudwatch_event_rule.fairness_daily.name
+  arn  = aws_lambda_function.fairness.arn
+}
+
+resource "aws_lambda_permission" "fairness_daily" {
+  statement_id  = "AllowFairnessDaily"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.fairness.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.fairness_daily.arn
+}
+
+# The job logs FAIRNESS_ALARM when a cumulative (or the day's adjusted order)
+# p-value for quantum or csprng drops below 1e-6.
+resource "aws_cloudwatch_log_metric_filter" "fairness_alarm" {
+  name           = "${local.name}-fairness-alarm"
+  log_group_name = aws_cloudwatch_log_group.fairness.name
+  pattern        = "\"FAIRNESS_ALARM\""
+  metric_transformation {
+    name      = "FairnessAlarm"
+    namespace = "dice-service/${var.env}"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "fairness" {
+  alarm_name          = "${local.name}-fairness"
+  alarm_description   = "The daily fairness job found an RNG test below p=1e-6. Search the ${local.name}-fairness log for FAIRNESS_ALARM; fairness/latest.json has the numbers."
+  namespace           = "dice-service/${var.env}"
+  metric_name         = "FairnessAlarm"
+  statistic           = "Sum"
+  period              = 86400
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"

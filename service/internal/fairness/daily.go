@@ -1,0 +1,478 @@
+package fairness
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/521studios/dice-service/internal/stats"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// AlarmP is the cumulative p-value below which the daily job raises the
+// FAIRNESS_ALARM.
+const AlarmP = 1e-6
+
+// MaxLag is the longest autocorrelation lag the daily job tests.
+const MaxLag = 20
+
+// JobDB is the DynamoDB calls the daily job makes.
+type JobDB interface {
+	Scan(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error)
+	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+}
+
+// Blobs is the S3 call the daily job makes.
+type Blobs interface {
+	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+}
+
+// Job is the daily fairness run: it tests one day's dice and everything up
+// to that day, then writes the snapshot and the raw exports.
+type Job struct {
+	DB     JobDB
+	Table  string
+	S3     Blobs
+	Bucket string
+}
+
+// Snapshot is one day's results: the public JSON at fairness/latest.json and
+// fairness/history/<date>.json.
+type Snapshot struct {
+	Date string      `json:"date"`
+	Dice []DieResult `json:"dice"`
+}
+
+// DieResult is one die size and source. Sources are never pooled.
+type DieResult struct {
+	Die        string     `json:"die"` // "d20"
+	Sides      int        `json:"sides"`
+	Source     string     `json:"source"`
+	Day        Counts     `json:"day"`
+	Cumulative Counts     `json:"cumulative"`
+	Sequences  *SeqResult `json:"sequences,omitempty"` // the day's, when a stream was long enough
+}
+
+// Counts is a face distribution and, once there's enough of it (5 expected
+// per face), the goodness-of-fit tests on it.
+type Counts struct {
+	N     int         `json:"n"`
+	Faces []int       `json:"faces"` // Faces[i] is face i+1
+	Tests *CountTests `json:"tests,omitempty"`
+}
+
+// CountTests are the tests on a face distribution. FairWithinPct is the 5σ
+// precision reached: every face's share is within ±x% of 1/sides, or it's
+// listed in Outside5Sigma.
+type CountTests struct {
+	ChiSquared    Test    `json:"chi_squared"`
+	G             Test    `json:"g"`
+	KS            Test    `json:"ks"`
+	FairWithinPct float64 `json:"fair_within_pct"`
+	Outside5Sigma []int   `json:"outside_5sigma,omitempty"`
+}
+
+// Test is a statistic and its p-value.
+type Test struct {
+	Stat float64 `json:"stat"`
+	P    float64 `json:"p"`
+}
+
+// SeqResult is the day's ordered faces per instance stream (order is exact
+// only within one), and the order tests once a stream is long enough.
+type SeqResult struct {
+	Streams int       `json:"streams"`
+	Faces   int       `json:"faces"`
+	Short   int       `json:"short_streams"` // under stats.MinSequence, not tested
+	Tests   *SeqTests `json:"tests,omitempty"`
+	streams [][]uint16
+}
+
+// SeqTests are the runs and autocorrelation tests over the long streams.
+// P-values are the smallest over the streams, Bonferroni-adjusted for their
+// number, so they compare with a single test's.
+type SeqTests struct {
+	RunsP     float64   `json:"runs_p"`
+	AutocorrR []float64 `json:"autocorrelation_r"` // lags 1..MaxLag, weighted by stream length
+	AutocorrP []float64 `json:"autocorrelation_p"`
+}
+
+type dieKey struct {
+	sides  int
+	source string
+}
+
+// Run tests date (yyyy-mm-dd) and writes the results. It's idempotent: a
+// rerun overwrites the same objects.
+func (j *Job) Run(ctx context.Context, date string) error {
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return fmt.Errorf("fairness: date %q: %w", date, err)
+	}
+	day, cum, seqs, err := j.load(ctx, date)
+	if err != nil {
+		return err
+	}
+	snap := build(date, day, cum, seqs)
+	for _, a := range alarms(snap) {
+		log.Printf("FAIRNESS_ALARM %s", a)
+	}
+	return j.write(ctx, snap)
+}
+
+// load scans the table for every STATS# day item up to date and date's SEQ#
+// batches. ponytail: a full-table scan (filtered server-side) once a day;
+// add a die/source index item if the table grows past a few million items.
+func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int, seqs map[dieKey]map[string][]uint16, err error) {
+	day, cum, seqs = map[dieKey][]int{}, map[dieKey][]int{}, map[dieKey]map[string][]uint16{}
+	batches := map[dieKey]map[string]map[string][]uint16{} // die → instance → batch sk → faces
+	in := &dynamodb.ScanInput{
+		TableName:        aws.String(j.Table),
+		FilterExpression: aws.String("begins_with(pk, :st) OR (begins_with(pk, :sq) AND contains(pk, :day))"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":st":  &types.AttributeValueMemberS{Value: "STATS#"},
+			":sq":  &types.AttributeValueMemberS{Value: "SEQ#"},
+			":day": &types.AttributeValueMemberS{Value: "#" + date},
+		},
+	}
+	for {
+		out, err := j.DB.Scan(ctx, in)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("fairness: scan: %w", err)
+		}
+		for _, it := range out.Items {
+			pk, sk := str(it["pk"]), str(it["sk"])
+			parts := strings.Split(pk, "#")
+			switch {
+			case parts[0] == "STATS" && len(parts) == 3 && strings.HasPrefix(sk, "DAY#"):
+				d := strings.TrimPrefix(sk, "DAY#")
+				k, ok := parseDie(parts[1], parts[2])
+				if !ok || d > date {
+					continue
+				}
+				faces := make([]int, k.sides)
+				for f := 1; f <= k.sides; f++ {
+					faces[f-1] = numAttr(it[fmt.Sprintf("f%d", f)])
+				}
+				cum[k] = add(cum[k], faces)
+				if d == date {
+					day[k] = add(day[k], faces)
+				}
+			case parts[0] == "SEQ" && len(parts) == 4 && parts[3] == date:
+				k, ok := parseDie(parts[1], parts[2])
+				b, isB := it["b"].(*types.AttributeValueMemberB)
+				inst, _, cut := strings.Cut(sk, "#")
+				if !ok || !isB || !cut {
+					continue
+				}
+				if batches[k] == nil {
+					batches[k] = map[string]map[string][]uint16{}
+				}
+				if batches[k][inst] == nil {
+					batches[k][inst] = map[string][]uint16{}
+				}
+				faces := make([]uint16, len(b.Value)/2)
+				for i := range faces {
+					faces[i] = binary.BigEndian.Uint16(b.Value[2*i:])
+				}
+				batches[k][inst][sk] = faces
+			}
+		}
+		if len(out.LastEvaluatedKey) == 0 {
+			break
+		}
+		in.ExclusiveStartKey = out.LastEvaluatedKey
+	}
+	// A stream is an instance's batches in order (sk is <instance>#<%06d n>).
+	for k, insts := range batches {
+		seqs[k] = map[string][]uint16{}
+		for inst, bs := range insts {
+			sks := make([]string, 0, len(bs))
+			for sk := range bs {
+				sks = append(sks, sk)
+			}
+			sort.Strings(sks)
+			var stream []uint16
+			for _, sk := range sks {
+				stream = append(stream, bs[sk]...)
+			}
+			seqs[k][inst] = stream
+		}
+	}
+	return day, cum, seqs, nil
+}
+
+// build runs the tests. A d1 isn't random, so it's skipped.
+func build(date string, day, cum map[dieKey][]int, seqs map[dieKey]map[string][]uint16) Snapshot {
+	keys := map[dieKey]bool{}
+	for k := range cum {
+		keys[k] = true
+	}
+	for k := range seqs {
+		keys[k] = true
+	}
+	var sorted []dieKey
+	for k := range keys {
+		if k.sides >= 2 {
+			sorted = append(sorted, k)
+		}
+	}
+	sort.Slice(sorted, func(a, b int) bool {
+		if sorted[a].sides != sorted[b].sides {
+			return sorted[a].sides < sorted[b].sides
+		}
+		return sorted[a].source < sorted[b].source
+	})
+	snap := Snapshot{Date: date, Dice: []DieResult{}}
+	for _, k := range sorted {
+		snap.Dice = append(snap.Dice, DieResult{
+			Die:        fmt.Sprintf("d%d", k.sides),
+			Sides:      k.sides,
+			Source:     k.source,
+			Day:        counts(day[k], k.sides),
+			Cumulative: counts(cum[k], k.sides),
+			Sequences:  sequences(seqs[k], k.sides),
+		})
+	}
+	return snap
+}
+
+func counts(faces []int, sides int) Counts {
+	if faces == nil {
+		faces = make([]int, sides)
+	}
+	c := Counts{Faces: faces}
+	for _, f := range faces {
+		c.N += f
+	}
+	if c.N < 5*sides { // chi-squared needs ~5 expected per face
+		return c
+	}
+	t := &CountTests{}
+	t.ChiSquared.Stat, t.ChiSquared.P = stats.ChiSquared(faces)
+	t.G.Stat, t.G.P = stats.GTest(faces)
+	t.KS.Stat, t.KS.P = stats.KS(faces)
+	q := 1 / float64(sides)
+	half := 5 * math.Sqrt(q*(1-q)/float64(c.N))
+	t.FairWithinPct = 100 * half / q
+	for i, f := range faces {
+		if math.Abs(float64(f)/float64(c.N)-q) > half {
+			t.Outside5Sigma = append(t.Outside5Sigma, i+1)
+		}
+	}
+	c.Tests = t
+	return c
+}
+
+func sequences(insts map[string][]uint16, sides int) *SeqResult {
+	if len(insts) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(insts))
+	for n := range insts {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	r := &SeqResult{}
+	t := &SeqTests{RunsP: 1, AutocorrR: make([]float64, MaxLag), AutocorrP: make([]float64, MaxLag)}
+	for l := range t.AutocorrP {
+		t.AutocorrP[l] = 1
+	}
+	tested, testedFaces := 0, 0
+	for _, n := range names {
+		stream := insts[n]
+		r.Streams++
+		r.Faces += len(stream)
+		r.streams = append(r.streams, stream)
+		if len(stream) < stats.MinSequence {
+			r.Short++
+			continue
+		}
+		faces := make([]int, len(stream))
+		for i, f := range stream {
+			faces[i] = int(f)
+		}
+		tested++
+		testedFaces += len(faces)
+		_, p := stats.Runs(faces, sides)
+		t.RunsP = min(t.RunsP, p)
+		ar, ap := stats.Autocorrelation(faces, MaxLag)
+		for l := range MaxLag {
+			t.AutocorrR[l] += ar[l] * float64(len(faces))
+			t.AutocorrP[l] = min(t.AutocorrP[l], ap[l])
+		}
+	}
+	if tested == 0 {
+		return r
+	}
+	bonf := float64(tested)
+	t.RunsP = min(1, t.RunsP*bonf)
+	for l := range MaxLag {
+		t.AutocorrR[l] /= float64(testedFaces)
+		t.AutocorrP[l] = min(1, t.AutocorrP[l]*bonf)
+	}
+	r.Tests = t
+	return r
+}
+
+// alarms lists every RNG test below AlarmP: cumulative counts, and the day's
+// (adjusted) order tests. Physical dice are reported but never alarm: a real
+// die is allowed to be biased; our RNG isn't.
+func alarms(s Snapshot) []string {
+	var out []string
+	for _, d := range s.Dice {
+		if d.Source != Quantum && d.Source != CSPRNG {
+			continue
+		}
+		name := d.Die + " " + d.Source
+		if t := d.Cumulative.Tests; t != nil {
+			for test, p := range map[string]float64{"chi_squared": t.ChiSquared.P, "g": t.G.P, "ks": t.KS.P} {
+				if p < AlarmP {
+					out = append(out, fmt.Sprintf("%s cumulative %s p=%g", name, test, p))
+				}
+			}
+		}
+		if d.Sequences != nil && d.Sequences.Tests != nil {
+			q := d.Sequences.Tests
+			if q.RunsP < AlarmP {
+				out = append(out, fmt.Sprintf("%s %s runs p=%g", name, s.Date, q.RunsP))
+			}
+			for l, p := range q.AutocorrP {
+				if p < AlarmP {
+					out = append(out, fmt.Sprintf("%s %s autocorrelation lag %d p=%g", name, s.Date, l+1, p))
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// write puts the exports and history first and latest.json last, so latest
+// never points at a day whose exports are missing.
+func (j *Job) write(ctx context.Context, s Snapshot) error {
+	snapJSON, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("fairness: snapshot: %w", err)
+	}
+	var csv strings.Builder
+	csv.WriteString("date,die,source,face,count\n")
+	for _, d := range s.Dice {
+		for i, c := range d.Day.Faces {
+			fmt.Fprintf(&csv, "%s,%s,%s,%d,%d\n", s.Date, d.Die, d.Source, i+1, c)
+		}
+	}
+	prefix := "fairness/export/" + s.Date + "/"
+	if err := j.put(ctx, prefix+"counts.csv", "text/csv", []byte(csv.String())); err != nil {
+		return err
+	}
+	for _, d := range s.Dice {
+		if d.Sequences == nil {
+			continue
+		}
+		gz, err := packStreams(d.Sequences.streams)
+		if err != nil {
+			return err
+		}
+		if err := j.put(ctx, prefix+"sequences/"+d.Die+"-"+d.Source+".bin.gz", "application/gzip", gz); err != nil {
+			return err
+		}
+	}
+	if err := j.put(ctx, "fairness/history/"+s.Date+".json", "application/json", snapJSON); err != nil {
+		return err
+	}
+	if err := j.put(ctx, "fairness/latest.json", "application/json", snapJSON); err != nil {
+		return err
+	}
+	// ponytail: the whole snapshot in one item; past DynamoDB's 400 KB (many
+	// d1000 sources) this put fails and the S3 copy is the record.
+	_, err = j.DB.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: aws.String(j.Table),
+		Item: map[string]types.AttributeValue{
+			"pk":   &types.AttributeValueMemberS{Value: "FAIRNESS"},
+			"sk":   &types.AttributeValueMemberS{Value: "SNAP#" + s.Date},
+			"json": &types.AttributeValueMemberS{Value: string(snapJSON)},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("fairness: snapshot item: %w", err)
+	}
+	return nil
+}
+
+func (j *Job) put(ctx context.Context, key, contentType string, body []byte) error {
+	_, err := j.S3.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(j.Bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(body),
+		ContentType: aws.String(contentType),
+	})
+	if err != nil {
+		return fmt.Errorf("fairness: put %s: %w", key, err)
+	}
+	return nil
+}
+
+// packStreams is the sequences export format (docs/fairness-data.md): gzip of,
+// for each stream, a uint32 big-endian face count, then that many uint16
+// big-endian faces in roll order.
+func packStreams(streams [][]uint16) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	for _, s := range streams {
+		if err := binary.Write(zw, binary.BigEndian, uint32(len(s))); err != nil {
+			return nil, err
+		}
+		if err := binary.Write(zw, binary.BigEndian, s); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func parseDie(die, source string) (dieKey, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(die, "d"))
+	if err != nil || !strings.HasPrefix(die, "d") || n < 1 || n > 1000 || source == "" {
+		return dieKey{}, false
+	}
+	return dieKey{n, source}, true
+}
+
+func add(acc, faces []int) []int {
+	if acc == nil {
+		acc = make([]int, len(faces))
+	}
+	for i, f := range faces {
+		acc[i] += f
+	}
+	return acc
+}
+
+func str(av types.AttributeValue) string {
+	if s, ok := av.(*types.AttributeValueMemberS); ok {
+		return s.Value
+	}
+	return ""
+}
+
+func numAttr(av types.AttributeValue) int {
+	if n, ok := av.(*types.AttributeValueMemberN); ok {
+		v, _ := strconv.Atoi(n.Value)
+		return v
+	}
+	return 0
+}

@@ -98,8 +98,8 @@ func TestFailClosed(t *testing.T) {
 	checks["autocorrelation, stuck"] = ps[0]
 	_, checks["chi-squared, nil"] = ChiSquared(nil)
 	_, checks["KS, nil"] = KS(nil)
-	_, ps = Autocorrelation([]int{3, 4, 2}, 2)
-	checks["autocorrelation, lag 2 of 3"] = ps[1]
+	_, ps = Autocorrelation([]int{3, 4, 2}, 3)
+	checks["autocorrelation, lag 3 of 3"] = ps[2]
 	_, checks["binomial, q=0"] = BinomialZ(1, 10, 0)
 	for name, p := range checks {
 		if p != 0 {
@@ -119,4 +119,28 @@ func TestChiSquaredExpectedLengthMismatchPanics(t *testing.T) {
 		}
 	}()
 	ChiSquaredExpected([]int{1, 2, 3}, []float64{0.5, 0.5})
+}
+
+func TestGTest(t *testing.T) {
+	stat, p := GTest([]int{10, 20})
+	want := 2 * (10*math.Log(10.0/15) + 20*math.Log(20.0/15))
+	near(t, "G", stat, want, 1e-12)
+	near(t, "G p", p, math.Erfc(math.Sqrt(want/2)), 1e-9) // χ²(1)
+	if _, p := GTest([]int{5, 0, 0}); p > 1e-2 {
+		t.Errorf("stuck die G p = %g", p)
+	}
+	if _, p := GTest(nil); p != 0 {
+		t.Errorf("no data G p = %g, want 0", p)
+	}
+}
+
+// One pair is enough to compute r; only a lag with no pairs fails closed.
+func TestAutocorrelationShortLag(t *testing.T) {
+	_, p := Autocorrelation([]int{1, 4, 2}, 3)
+	if p[1] <= 0 { // lag 2: one pair
+		t.Errorf("lag with one pair p = %g, want > 0", p[1])
+	}
+	if p[2] != 0 { // lag 3: none
+		t.Errorf("lag with no pairs p = %g, want 0", p[2])
+	}
 }

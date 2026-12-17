@@ -42,6 +42,29 @@ func ChiSquaredExpected(counts []int, probs []float64) (stat, p float64) {
 	return stat, failClosed(gammaQ(float64(len(counts)-1)/2, stat/2))
 }
 
+// GTest is the likelihood-ratio (G) test of face counts against a uniform
+// die; like chi-squared, G is ~χ²(k-1).
+func GTest(counts []int) (stat, p float64) {
+	n := 0
+	for _, c := range counts {
+		n += c
+	}
+	if n == 0 {
+		return 0, 0
+	}
+	exp := float64(n) / float64(len(counts))
+	for _, c := range counts {
+		if c > 0 { // 0·ln 0 = 0
+			stat += 2 * float64(c) * math.Log(float64(c)/exp)
+		}
+	}
+	return stat, failClosed(gammaQ(float64(len(counts)-1)/2, stat/2))
+}
+
+// MinSequence is the shortest sequence the daily job runs the runs and
+// autocorrelation tests on.
+const MinSequence = 100
+
 // KS is the Kolmogorov–Smirnov test of the empirical CDF against a uniform
 // die's. The asymptotic distribution is conservative for a discrete CDF, so
 // p is an upper bound: it can miss bias, never invent it.
@@ -94,7 +117,9 @@ func Runs(faces []int, sides int) (z, p float64) {
 
 // Autocorrelation returns, for each lag 1..maxLag, the sample
 // autocorrelation and its two-sided p-value (r·√n is ~N(0,1) for an
-// independent sequence).
+// independent sequence). A lag with no pairs (lag >= len(faces)) fails
+// closed; the normal approximation needs n >> maxLag to mean much, so callers
+// should test only long sequences (the daily job's minimum is MinSequence).
 func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 	n := len(faces)
 	mean := 0.0
@@ -114,7 +139,7 @@ func Autocorrelation(faces []int, maxLag int) (r, p []float64) {
 		}
 		rk := num / denom
 		r = append(r, rk)
-		if n-lag < 2 { // too few pairs to say anything
+		if lag >= n { // no pairs at this lag: nothing to test
 			p = append(p, 0)
 			continue
 		}

@@ -8,14 +8,14 @@ service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no po
 service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served)
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
-service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl)
+service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot + exports, FAIRNESS_ALARM
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
-service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and the daily fairness job)
-terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm
-docs/                    build-your-own-client.md, rotate-origin-verify.md
+service/internal/stats   chi-squared, G, KS, runs, autocorrelation (CI battery and the daily fairness job)
+terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm, fairness function/bucket/schedule/alarm (grants in 521-infra's dice-service-deploy module)
+docs/                    build-your-own-client.md, rotate-origin-verify.md, fairness-data.md (export format)
 .reviewers/              review-loop roster (Go set from party-treasure-api, plus dice-correctness-reviewer)
 .githooks/pre-commit     gofmt gate (`git config core.hooksPath .githooks`)
 .github/workflows/       ci.yml (gofmt, vet, test, race, fuzz), deploy.yml (staging on merge)
