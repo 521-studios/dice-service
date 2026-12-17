@@ -1,8 +1,8 @@
 name: Deploy
 
 # Guarded continuous delivery: staging auto-applies on merge to main;
-# production is manual dispatch (inputs mirror auth-service), but its job is
-# not wired until Devon approves prod infra. Refuses a plan that
+# production is manual dispatch (inputs mirror auth-service), only with
+# Devon's approval. Refuses a plan that
 # deletes/replaces a resource (e.g. the DynamoDB table) unless dispatched with
 # confirm_destroy=true.
 on:
@@ -98,13 +98,80 @@ jobs:
             --zip-file fileb://../function.zip --architectures arm64
           aws lambda wait function-updated --function-name "$FUNCTION"
 
-  # Fails loudly so a production dispatch doesn't look like a no-op success.
-  # Replace with the real job (mirror auth-service) once Devon approves prod.
+  # Manual dispatch only, and only with Devon's approval. Until the auth
+  # cut-over (cy73), prod SPAs sign in at lets-roll while service tokens come
+  # from auth-service. anu_monthly_cap=80: staging and prod share one ANU key
+  # (100 calls a month) and staging's cap is 15. The origin-verify secret's
+  # value is Devon's: Terraform creates only the empty secret here.
   deploy-production:
-    name: Deploy — production (not wired)
+    name: Deploy — production
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event.inputs.environment == 'production'
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      TF_STATE_BUCKET: 521studios-infra-tfstate-242258465702
+      OIDC_ISSUER: https://lets-roll.521studios.com
+      SVC_OIDC_ISSUER: https://auth.521studios.com
+      USER_AUDIENCES: '["encounter-builder-web","party-treasure-web"]'
     steps:
-      - run: |
-          echo "::error::dice-service production deploy is not wired yet (awaiting Devon's prod-infra approval)"
-          exit 1
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: service/go.mod
+          cache-dependency-path: service/go.sum
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: dice-service-deploy-production
+      - name: Build Lambda bootstrap
+        working-directory: service
+        run: |
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o bootstrap ./cmd/lambda
+          zip ../function.zip bootstrap
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TF_VERSION }}
+      - name: Terraform Init
+        working-directory: terraform
+        run: |
+          tofu init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=dice-service/production/terraform.tfstate"
+      - name: Terraform Plan
+        working-directory: terraform
+        env:
+          TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
+        run: |
+          tofu plan -input=false -no-color -out=tfplan -var="env=production" -var="anu_monthly_cap=80" \
+            -var="oidc_issuer=${OIDC_ISSUER}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="user_audiences=${USER_AUDIENCES}"
+      - name: Guard against unreviewed destroys
+        working-directory: terraform
+        run: |
+          set -euo pipefail
+          tofu show -json tfplan > tfplan.json
+          if ! destroys="$(jq '[.resource_changes[]? | select(.change.actions | index("delete"))] | length' tfplan.json)"; then
+            echo "::error::could not parse the plan — refusing to apply"; exit 1
+          fi
+          case "$destroys" in
+            '' | *[!0-9]*) echo "::error::unexpected destroy count '$destroys' — refusing to apply"; exit 1 ;;
+          esac
+          echo "Resources this plan would destroy or replace: $destroys"
+          if [ "$destroys" -gt 0 ] && [ "${{ github.event.inputs.confirm_destroy }}" != "true" ]; then
+            echo "::error::Plan destroys/replaces $destroys resource(s) — refusing to apply. Review the plan, then re-dispatch with confirm_destroy=true if intended:"
+            jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "  \(.change.actions | join("+")): \(.address)"' tfplan.json
+            exit 1
+          fi
+      - name: Terraform Apply
+        working-directory: terraform
+        run: tofu apply -input=false tfplan
+      - name: Push new Lambda code
+        working-directory: terraform
+        run: |
+          FUNCTION=$(tofu output -raw lambda_function_name)
+          aws lambda update-function-code --function-name "$FUNCTION" \
+            --zip-file fileb://../function.zip --architectures arm64
+          aws lambda wait function-updated --function-name "$FUNCTION"
