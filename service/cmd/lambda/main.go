@@ -71,7 +71,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
-	monthly, _ := strconv.Atoi(os.Getenv("ANU_MONTHLY_CAP"))
+	monthly, err := strconv.Atoi(os.Getenv("ANU_MONTHLY_CAP"))
+	if err != nil || monthly <= 0 {
+		log.Printf("startup: ANU_MONTHLY_CAP %q: the refill won't call ANU", os.Getenv("ANU_MONTHLY_CAP"))
+	}
 	r := &entropy.Refiller{DB: db, Table: table, Cap: monthly, Now: time.Now}
 	if id := os.Getenv("ANU_SECRET_ID"); id != "" {
 		r.Fetch = entropy.ANU{

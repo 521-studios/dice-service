@@ -27,6 +27,8 @@ type refillFake struct {
 	nums    map[string]map[string]int64 // pk -> attribute -> value
 	writes  []string                    // pks of UpdateItems that changed something
 	unproc  int                         // BatchWriteItem leaves this many unprocessed, once
+	batches int                         // BatchWriteItem fails after this many (0: never)
+	upErr   error                       // UpdateItem on the level fails
 	queries int
 }
 
@@ -51,6 +53,9 @@ func (f *refillFake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func
 }
 
 func (f *refillFake) BatchWriteItem(_ context.Context, in *dynamodb.BatchWriteItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error) {
+	if f.batches--; f.batches == 0 {
+		return nil, errors.New("throttled")
+	}
 	reqs := in.RequestItems["t"]
 	if len(reqs) > 25 {
 		f.t.Fatalf("batch of %d", len(reqs))
@@ -73,6 +78,9 @@ func (f *refillFake) BatchWriteItem(_ context.Context, in *dynamodb.BatchWriteIt
 func (f *refillFake) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
 	pk := in.Key["pk"].(*types.AttributeValueMemberS).Value
 	sk := in.Key["sk"].(*types.AttributeValueMemberS).Value
+	if pk == LevelPK && f.upErr != nil {
+		return nil, f.upErr
+	}
 	if (pk == LevelPK) != (sk == LevelSK) || (pk != LevelPK && sk != onlySK) {
 		f.t.Fatalf("bad key %s/%s", pk, sk)
 	}
@@ -248,6 +256,7 @@ func TestLeaseHeldDoesNothing(t *testing.T) {
 
 func TestFetchFailureBacksOffAnHour(t *testing.T) {
 	db := newRefillFake(t, 0)
+	db.nums[LevelPK] = map[string]int64{"level": 5} // drifted
 	r, calls := newRefiller(db, func(context.Context) ([]byte, error) { return nil, errors.New("down") })
 	if err := r.Run(context.Background(), false); err == nil {
 		t.Fatal("want error")
@@ -257,6 +266,9 @@ func TestFetchFailureBacksOffAnHour(t *testing.T) {
 	}
 	if db.nums[budgetPK+"2026-12"]["calls"] != 1 {
 		t.Fatal("a failed call still counts against the budget")
+	}
+	if db.nums[LevelPK]["level"] != 0 {
+		t.Fatal("a failed refill still corrects the level")
 	}
 	// The next trigger within the hour does nothing.
 	r.Now = func() time.Time { return noon.Add(30 * time.Minute) }
@@ -355,5 +367,26 @@ func TestLowMatchesTheStreamFilter(t *testing.T) {
 	}
 	if want := fmt.Sprintf("range(-1, %d)", Low); !strings.Contains(string(tf), want) {
 		t.Fatalf("terraform's stream filter must list levels below Low: want %s", want)
+	}
+}
+
+func TestPartialRefillReportsTheError(t *testing.T) {
+	db := newRefillFake(t, 0)
+	db.batches = 2 // the second batch fails
+	r, _ := newRefiller(db, nil)
+	if err := r.Run(context.Background(), false); err == nil || !strings.Contains(err.Error(), "throttled") {
+		t.Fatalf("err %v", err)
+	}
+	if db.chunks != 25 || db.nums[LevelPK]["level"] != 25 {
+		t.Fatalf("chunks %d, level %d", db.chunks, db.nums[LevelPK]["level"])
+	}
+}
+
+func TestLevelWriteErrorIsReturned(t *testing.T) {
+	db := newRefillFake(t, Low)
+	db.upErr = errors.New("level down")
+	r, _ := newRefiller(db, nil)
+	if err := r.Run(context.Background(), false); err == nil {
+		t.Fatal("want error")
 	}
 }

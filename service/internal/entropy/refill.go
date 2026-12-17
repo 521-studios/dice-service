@@ -69,15 +69,15 @@ func (r *Refiller) Run(ctx context.Context, daily bool) error {
 		var added int
 		added, err = r.refill(ctx, now)
 		if added > 0 {
-			if n, err = r.count(ctx); err != nil {
-				return err
+			var cerr error
+			if n, cerr = r.count(ctx); cerr != nil {
+				return errors.Join(err, cerr)
 			}
 		}
 	}
-	if _, e := r.cond(ctx, LevelPK, "SET #l = :n", "attribute_not_exists(#l) OR #l <> :n",
-		map[string]string{"#l": "level"}, map[string]types.AttributeValue{":n": num(int64(n))}); e != nil && err == nil {
-		err = e
-	}
+	_, e := r.cond(ctx, LevelPK, "SET #l = :n", "attribute_not_exists(#l) OR #l <> :n",
+		map[string]string{"#l": "level"}, map[string]types.AttributeValue{":n": num(int64(n))})
+	err = errors.Join(err, e)
 	log.Printf("entropy: pool has %d of %d chunks", n, Capacity)
 	if daily && n == 0 {
 		log.Print(EmptyMarker)
