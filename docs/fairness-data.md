@@ -1,11 +1,12 @@
 # Fairness data
 
-Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`; the public page and API (coming) serve it.
+Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series (see [build-your-own-client.md](build-your-own-client.md)).
 
 | Object | What it holds |
 |---|---|
 | `fairness/latest.json` | The newest snapshot (written last, so its exports exist). |
 | `fairness/history/<date>.json` | That day's snapshot. |
+| `fairness/history.json` | One row per day, die and source: the cumulative count tests up to that day. It's rebuilt from all the counts on every run. |
 | `fairness/export/<date>/counts.csv` | `date,die,source,face,count`: the day's exact face counts. Sum the days for any total. |
 | `fairness/export/<date>/sequences/<die>-<source>.bin.gz` | The day's faces in roll order (format below). |
 

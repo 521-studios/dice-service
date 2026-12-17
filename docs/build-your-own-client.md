@@ -66,7 +66,15 @@ A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Serv
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
+## Fairness stats
+
+Every die rolled is counted and tested daily. These routes need no sign-in and are cached for 5 minutes:
+- `GET /api/dice/fairness`: the newest snapshot, every die size and source
+- `GET /api/dice/fairness/d20?source=quantum`: one die size; `source` is optional
+- `GET /api/dice/fairness/history?die=d20&source=quantum&from=2026-12-01`: the cumulative results day by day; every filter is optional
+
+[fairness-data.md](fairness-data.md) explains the fields, and how to download and re-check the raw data.
+
 ## Coming
 
 - Registering physical dice (Pixels) and rolling into a Let's Roll game.
-- Public fairness stats at `/api/dice/fairness`.

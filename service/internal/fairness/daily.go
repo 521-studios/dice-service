@@ -123,7 +123,7 @@ func (j *Job) Run(ctx context.Context, date string) error {
 	if _, err := time.Parse(time.DateOnly, date); err != nil {
 		return fmt.Errorf("fairness: date %q: %w", date, err)
 	}
-	day, cum, seqs, err := j.load(ctx, date)
+	day, cum, seqs, days, err := j.load(ctx, date)
 	if err != nil {
 		return err
 	}
@@ -131,14 +131,14 @@ func (j *Job) Run(ctx context.Context, date string) error {
 	for _, a := range alarms(snap) {
 		log.Printf("FAIRNESS_ALARM %s", a)
 	}
-	return j.write(ctx, snap)
+	return j.write(ctx, snap, series(days))
 }
 
 // load scans the table for every STATS# day item up to date and date's SEQ#
 // batches. ponytail: a full-table scan (filtered server-side) once a day;
 // add a die/source index item if the table grows past a few million items.
-func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int, seqs map[dieKey]map[string][]uint16, err error) {
-	day, cum, seqs = map[dieKey][]int{}, map[dieKey][]int{}, map[dieKey]map[string][]uint16{}
+func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int, seqs map[dieKey]map[string][]uint16, days map[string]map[dieKey][]int, err error) {
+	day, cum, seqs, days = map[dieKey][]int{}, map[dieKey][]int{}, map[dieKey]map[string][]uint16{}, map[string]map[dieKey][]int{}
 	batches := map[dieKey]map[string]map[string][]uint16{} // die → instance → batch sk → faces
 	in := &dynamodb.ScanInput{
 		TableName:        aws.String(j.Table),
@@ -152,7 +152,7 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 	for {
 		out, err := j.DB.Scan(ctx, in)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("fairness: scan: %w", err)
+			return nil, nil, nil, nil, fmt.Errorf("fairness: scan: %w", err)
 		}
 		for _, it := range out.Items {
 			pk, sk := str(it["pk"]), str(it["sk"])
@@ -171,10 +171,14 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 				faces := make([]int, k.sides)
 				for f := 1; f <= k.sides; f++ {
 					if faces[f-1], err = numAttr(it[fmt.Sprintf("f%d", f)]); err != nil {
-						return nil, nil, nil, fmt.Errorf("fairness: %s/%s f%d: %w", pk, sk, f, err)
+						return nil, nil, nil, nil, fmt.Errorf("fairness: %s/%s f%d: %w", pk, sk, f, err)
 					}
 				}
 				cum[k] = add(cum[k], faces)
+				if days[d] == nil {
+					days[d] = map[dieKey][]int{}
+				}
+				days[d][k] = add(days[d][k], faces)
 				if d == date {
 					day[k] = add(day[k], faces)
 				}
@@ -220,7 +224,7 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 			seqs[k][inst] = stream
 		}
 	}
-	return day, cum, seqs, nil
+	return day, cum, seqs, days, nil
 }
 
 // build runs the tests. A d1 isn't random, so it's skipped.
@@ -232,20 +236,8 @@ func build(date string, day, cum map[dieKey][]int, seqs map[dieKey]map[string][]
 	for k := range seqs {
 		keys[k] = true
 	}
-	var sorted []dieKey
-	for k := range keys {
-		if k.sides >= 2 {
-			sorted = append(sorted, k)
-		}
-	}
-	sort.Slice(sorted, func(a, b int) bool {
-		if sorted[a].sides != sorted[b].sides {
-			return sorted[a].sides < sorted[b].sides
-		}
-		return sorted[a].source < sorted[b].source
-	})
 	snap := Snapshot{Date: date, Dice: []DieResult{}}
-	for _, k := range sorted {
+	for _, k := range sortedDice(keys) {
 		snap.Dice = append(snap.Dice, DieResult{
 			Die:        fmt.Sprintf("d%d", k.sides),
 			Sides:      k.sides,
@@ -256,6 +248,23 @@ func build(date string, day, cum map[dieKey][]int, seqs map[dieKey]map[string][]
 		})
 	}
 	return snap
+}
+
+// sortedDice is m's dice by size then source, without d1 (not random).
+func sortedDice[V any](m map[dieKey]V) []dieKey {
+	var out []dieKey
+	for k := range m {
+		if k.sides >= 2 {
+			out = append(out, k)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].sides != out[b].sides {
+			return out[a].sides < out[b].sides
+		}
+		return out[a].source < out[b].source
+	})
+	return out
 }
 
 func counts(faces []int, sides int) Counts {
@@ -374,7 +383,7 @@ func alarms(s Snapshot) []string {
 // write puts the exports and history first and latest.json last, so latest
 // never points at a day whose exports are missing. S3 is the only record:
 // the public API (part 3) reads it.
-func (j *Job) write(ctx context.Context, s Snapshot) error {
+func (j *Job) write(ctx context.Context, s Snapshot, h History) error {
 	snapJSON, err := json.Marshal(s)
 	if err != nil {
 		return fmt.Errorf("fairness: snapshot: %w", err)
@@ -405,7 +414,41 @@ func (j *Job) write(ctx context.Context, s Snapshot) error {
 	if err := j.put(ctx, "fairness/history/"+s.Date+".json", "application/json", snapJSON); err != nil {
 		return err
 	}
-	return j.put(ctx, "fairness/latest.json", "application/json", snapJSON)
+	seriesJSON, err := json.Marshal(h)
+	if err != nil {
+		return fmt.Errorf("fairness: %s: %w", HistoryKey, err)
+	}
+	if err := j.put(ctx, "fairness/"+HistoryKey, "application/json", seriesJSON); err != nil {
+		return err
+	}
+	return j.put(ctx, "fairness/"+LatestKey, "application/json", snapJSON)
+}
+
+// series is fairness/history.json, rebuilt from every day's counts on each
+// run (so a rerun or a late batch corrects it, and the job never reads S3):
+// one row per day, die and source with the cumulative count tests up to it.
+func series(days map[string]map[dieKey][]int) History {
+	dates := make([]string, 0, len(days))
+	for d := range days {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+	cum := map[dieKey][]int{}
+	h := History{Days: []HistoryDay{}}
+	for _, date := range dates {
+		for k, faces := range days[date] {
+			cum[k] = add(cum[k], faces)
+		}
+		for _, k := range sortedDice(cum) {
+			c := counts(cum[k], k.sides)
+			row := HistoryDay{Date: date, Die: fmt.Sprintf("d%d", k.sides), Source: k.source, N: c.N}
+			if t := c.Tests; t != nil {
+				row.ChiSquaredP, row.KSP, row.FairWithinPct = &t.ChiSquared.P, &t.KS.P, &t.FairWithinPct
+			}
+			h.Days = append(h.Days, row)
+		}
+	}
+	return h
 }
 
 func (j *Job) put(ctx context.Context, key, contentType string, body []byte) error {

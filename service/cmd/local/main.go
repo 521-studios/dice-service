@@ -28,7 +28,7 @@ func main() {
 		}
 		hist = &history.Store{DB: dynamodb.NewFromConfig(cfg), Table: table}
 	}
-	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, nil, nil)
+	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, nil, nil, nil)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

@@ -14,12 +14,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/521studios/dice-service/internal/stats"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 type scanDB struct {
@@ -45,10 +48,14 @@ func (f *scanDB) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dyna
 }
 
 type fakeS3 struct {
-	keys   []string
-	objs   map[string][]byte
-	types  map[string]string
-	failOn string // a key whose put fails
+	keys    []string
+	objs    map[string][]byte
+	types   map[string]string
+	failOn  string // a key whose put fails
+	gets    int
+	getErr  error
+	badBody bool
+	hang    bool // block until the ctx ends
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -63,6 +70,24 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	f.keys = append(f.keys, aws.ToString(in.Key))
 	f.objs[aws.ToString(in.Key)] = b
 	return &s3.PutObjectOutput{}, nil
+}
+
+func (f *fakeS3) GetObject(ctx context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.gets++
+	switch {
+	case f.getErr != nil:
+		return nil, f.getErr
+	case f.hang:
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case f.badBody:
+		return &s3.GetObjectOutput{Body: io.NopCloser(iotest.ErrReader(errors.New("reset")))}, nil
+	}
+	b, ok := f.objs[aws.ToString(in.Key)]
+	if !ok {
+		return nil, &s3types.NoSuchKey{}
+	}
+	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(b))}, nil
 }
 
 func sv(s string) types.AttributeValue { return &types.AttributeValueMemberS{Value: s} }
@@ -380,5 +405,116 @@ func TestParseDie(t *testing.T) {
 		if _, ok := parseDie(c.die, c.src); ok != c.ok {
 			t.Errorf("parseDie(%q, %q) ok=%v", c.die, c.src, ok)
 		}
+	}
+}
+
+// history.json is rebuilt from every day's counts: a row per day, die and
+// source, cumulative up to that day; days after the run's date are left out.
+func TestHistorySeries(t *testing.T) {
+	db := &scanDB{pages: [][]map[string]types.AttributeValue{{
+		dayItem("STATS#d6#quantum", "2026-12-16", 10, 10, 10, 10, 10, 10),
+		dayItem("STATS#d6#quantum", "2026-12-13", 1, 1, 1, 1, 1, 1),
+		dayItem("STATS#d6#quantum", "2026-12-15", 1, 1, 1, 1, 1, 1),
+		dayItem("STATS#d6#quantum", "2026-12-11", 1, 1, 1, 1, 1, 1),
+		dayItem("STATS#d6#quantum", "2026-12-12", 1, 1, 1, 1, 1, 1),
+		dayItem("STATS#d6#quantum", "2026-12-17", 9, 9, 9, 9, 9, 9),
+		dayItem("STATS#d20#csprng", "2026-12-16", 1),
+	}}}
+	blobs := &fakeS3{}
+	if err := (&Job{DB: db, S3: blobs, Bucket: "b"}).Run(context.Background(), "2026-12-16"); err != nil {
+		t.Fatal(err)
+	}
+	var h History
+	if err := json.Unmarshal(blobs.objs["fairness/history.json"], &h); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, d := range h.Days {
+		got = append(got, fmt.Sprintf("%s %s %s %d %v", d.Date, d.Die, d.Source, d.N, d.ChiSquaredP != nil))
+	}
+	want := []string{ // cumulative: each day adds to the ones before it
+		"2026-12-11 d6 quantum 6 false",
+		"2026-12-12 d6 quantum 12 false",
+		"2026-12-13 d6 quantum 18 false",
+		"2026-12-15 d6 quantum 24 false", // under 5 per face: no tests
+		"2026-12-16 d6 quantum 84 true",
+		"2026-12-16 d20 csprng 1 false",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("history rows\n got %q\nwant %q", got, want)
+	}
+	if i := slices.Index(blobs.keys, "fairness/history.json"); i < 0 || blobs.keys[len(blobs.keys)-1] != "fairness/latest.json" {
+		t.Errorf("write order %v", blobs.keys)
+	}
+}
+
+func TestReaderCache(t *testing.T) {
+	blobs := &fakeS3{objs: map[string][]byte{"fairness/latest.json": []byte(`{"date":"x"}`)}}
+	r := NewReader(blobs, "b")
+	at := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return at }
+	ctx := context.Background()
+	for range 3 {
+		if b, err := r.Get(ctx, LatestKey); err != nil || string(b) != `{"date":"x"}` {
+			t.Fatalf("%s %v", b, err)
+		}
+	}
+	if blobs.gets != 1 {
+		t.Errorf("gets %d within the cache window, want 1", blobs.gets)
+	}
+	at = at.Add(CacheFor)
+	_, _ = r.Get(ctx, LatestKey)
+	if blobs.gets != 2 {
+		t.Errorf("gets %d after the window, want 2", blobs.gets)
+	}
+	if _, err := r.Get(ctx, HistoryKey); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing object: %v", err)
+	}
+}
+
+func TestReaderErrors(t *testing.T) {
+	ctx := context.Background()
+	for name, blobs := range map[string]*fakeS3{
+		"s3 error": {getErr: errors.New("throttled")},
+		"bad body": {badBody: true},
+	} {
+		r := NewReader(blobs, "b")
+		for range 2 {
+			if b, err := r.Get(ctx, LatestKey); err == nil || errors.Is(err, ErrNotFound) || b != nil {
+				t.Errorf("%s: %q %v", name, b, err)
+			}
+		}
+		if blobs.gets != 2 {
+			t.Errorf("%s: a failure was cached (%d gets)", name, blobs.gets)
+		}
+	}
+	// A request whose ctx ends while another holds the slot gives up.
+	r := NewReader(&fakeS3{}, "b")
+	held := <-r.cache
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.Get(done, LatestKey); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled while waiting: %v", err)
+	}
+	r.cache <- held
+}
+
+// A hung S3 read gives up at the reader's own timeout, even when the
+// request's ctx has no deadline.
+func TestReaderFetchTimeout(t *testing.T) {
+	r := NewReader(&fakeS3{hang: true}, "b")
+	if r.timeout != fetchTimeout || fetchTimeout <= 0 || fetchTimeout > 10*time.Second {
+		t.Fatalf("default fetch timeout %v", r.timeout)
+	}
+	r.timeout = 20 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { _, err := r.Get(context.Background(), LatestKey); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("hung fetch: %v", err)
+		}
+	case <-time.After(time.Second): // well under fetchTimeout, so r.timeout must be what's used
+		t.Fatal("a hung fetch wasn't bounded")
 	}
 }

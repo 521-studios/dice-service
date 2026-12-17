@@ -116,6 +116,28 @@ components:
         error: {type: string, enum: [invalid_token, insufficient_scope], description: RFC 6750 §3.1 error code}
         error_description: {type: string}
         scope: {type: string, description: "The scope the request needs; on insufficient_scope from a scope check"}
+    FairnessSnapshot:
+      type: object
+      description: >-
+        One entry per die size and source (never pooled). day and cumulative hold n, faces (faces[i] is
+        face i+1) and, from 5 expected per face, tests (chi_squared, ks, g from 20 per face,
+        fair_within_pct, outside_5sigma). sequences holds the day's runs and autocorrelation tests. See
+        docs/fairness-data.md.
+      required: [date, dice]
+      properties:
+        date: {type: string, format: date}
+        dice:
+          type: array
+          items:
+            type: object
+            required: [die, sides, source, day, cumulative]
+            properties:
+              die: {type: string}
+              sides: {type: integer}
+              source: {type: string}
+              day: {type: object}
+              cumulative: {type: object}
+              sequences: {type: object}
     Error:
       type: object
       required: [error]
@@ -181,6 +203,63 @@ paths:
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.read, or a service token (they can't read history)", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "503": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/fairness:
+    get:
+      summary: The newest fairness snapshot (all dice and sources)
+      description: >-
+        Written daily at 00:30 UTC from the previous day's dice. Format and the raw exports are in
+        docs/fairness-data.md. Cached for 5 minutes.
+      security: [{}]
+      responses:
+        "200": {description: The snapshot, content: {application/json: {schema: {$ref: "#/components/schemas/FairnessSnapshot"}}}}
+        "404": {description: No snapshot has been written yet, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/fairness/history:
+    get:
+      summary: Daily cumulative fairness results, oldest first
+      security: [{}]
+      parameters:
+        - {name: die, in: query, schema: {type: string, example: d20}}
+        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng, pixels-521, pixels-api]}}
+        - {name: from, in: query, schema: {type: string, format: date}, description: The first date to include}
+      responses:
+        "200":
+          description: >-
+            One row per day, die and source: the cumulative count tests up to that day (a test that
+            didn't run is null). The day's order tests are in the export's history/<date>.json.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days]
+                properties:
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      required: [date, die, source, n]
+                      properties:
+                        date: {type: string, format: date}
+                        die: {type: string}
+                        source: {type: string}
+                        n: {type: integer, description: Dice counted up to this date}
+                        chi_squared_p: {type: [number, "null"]}
+                        ks_p: {type: [number, "null"]}
+                        fair_within_pct: {type: [number, "null"]}
+        "400": {description: Bad from, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "404": {description: No history has been written yet, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/fairness/{die}:
+    get:
+      summary: The newest snapshot's results for one die size
+      security: [{}]
+      parameters:
+        - {name: die, in: path, required: true, schema: {type: string, example: d20}}
+        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng, pixels-521, pixels-api]}}
+      responses:
+        "200": {description: The matching entries, content: {application/json: {schema: {$ref: "#/components/schemas/FairnessSnapshot"}}}}
+        "404": {description: No snapshot yet, or none for that die and source, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/openapi.yaml:
     get:
       summary: This document
