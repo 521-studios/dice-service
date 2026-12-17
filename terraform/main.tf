@@ -240,7 +240,8 @@ resource "aws_cloudwatch_event_target" "entropy_daily" {
   rule = aws_cloudwatch_event_rule.entropy_daily.name
   arn  = aws_lambda_function.api.arn
   retry_policy {
-    maximum_retry_attempts = 0
+    maximum_retry_attempts       = 0
+    maximum_event_age_in_seconds = 60 # the API's minimum; the provider sends 0 if unset
   }
 }
 
