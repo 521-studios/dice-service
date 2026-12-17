@@ -18,11 +18,11 @@ type Source interface {
 // rate under 1.6%.
 const wordSpace = 1 << 16
 
-// faceFromWord is the whole rejection sampler. Words at or above the largest
-// multiple of sides are rejected (ok=false); each face gets exactly
+// FaceFromWord is the whole rejection sampler, shared with the quantum pool.
+// Words at or above the largest multiple of sides are rejected (ok=false); each face gets exactly
 // limit/sides of the accepted words (proved for every die size in
 // TestSamplerExact).
-func faceFromWord(w uint16, sides int) (face int, ok bool) {
+func FaceFromWord(w uint16, sides int) (face int, ok bool) {
 	limit := wordSpace - wordSpace%sides
 	if int(w) >= limit {
 		return 0, false
@@ -37,15 +37,14 @@ type Sampler struct {
 }
 
 // Roll draws words until one is accepted. A read error panics: crypto/rand
-// never fails on supported platforms, and the quantum buffer (.4) falls back
-// to crypto/rand instead of returning an error.
+// never fails on supported platforms (the quantum pool has its own source).
 func (s Sampler) Roll(sides int) int {
 	var b [2]byte
 	for {
 		if _, err := io.ReadFull(s.R, b[:]); err != nil {
 			panic("dice: entropy read failed: " + err.Error())
 		}
-		if f, ok := faceFromWord(binary.BigEndian.Uint16(b[:]), sides); ok {
+		if f, ok := FaceFromWord(binary.BigEndian.Uint16(b[:]), sides); ok {
 			return f
 		}
 	}

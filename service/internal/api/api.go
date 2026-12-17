@@ -12,6 +12,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/history"
 )
 
@@ -24,8 +25,12 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // every accepted value: the secret's AWSCURRENT and, during a rotation, its
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
 // whitespace; empty values are ignored; at least one must be set. Auth's
-// zero value takes anonymous rolls only. A nil anon doesn't throttle.
-func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, error) {
+// zero value takes anonymous rolls only. A nil anon doesn't throttle. A nil
+// pool rolls every die from crypto/rand.
+func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.Pool) (http.Handler, error) {
+	if pool == nil {
+		pool = entropy.NewPool(nil, "")
+	}
 	var accepted [][]byte
 	for _, v := range originVerify {
 		if v = strings.TrimSpace(v); v != "" {
@@ -35,12 +40,12 @@ func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, 
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, newServer(a, anon, h).routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h, pool).routes()), nil
 }
 
-func newServer(a Auth, anon Limiter, h History) *server {
+func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool) *server {
 	return &server{
-		src:          func() dice.Source { return dice.CryptoSource },
+		src:          func(ctx context.Context) dice.Source { return pool.Draw(ctx) },
 		identify:     a.Identify,
 		rollRules:    a.RollRules,
 		historyRules: a.HistoryRules,
@@ -79,7 +84,7 @@ type Auth struct {
 // server holds what the handlers share. src and identify are funcs so tests
 // can script faces and callers per request.
 type server struct {
-	src          func() dice.Source
+	src          func(context.Context) dice.Source
 	identify     func(*http.Request, auth.Rules) (auth.Caller, error)
 	rollRules    auth.Rules
 	historyRules auth.Rules

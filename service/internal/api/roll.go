@@ -65,17 +65,30 @@ func (c *counter) Roll(sides int) int {
 	return c.src.Roll(sides)
 }
 
-// sourceLabel names where a roll's dice came from. A roll with no dice at
-// all (a bare constant) is csprng: there is nothing else it could be.
-func sourceLabel(rng, physical int) string {
-	switch {
-	case physical == 0:
-		return "csprng"
-	case rng == 0:
-		return "pixels"
-	default:
+// quantumSource is a source that knows which of its dice came from the
+// quantum pool (entropy.Draw). Any other source's dice are all csprng.
+type quantumSource interface {
+	Quantum() int
+	Done()
+}
+
+// sourceLabel names where a roll's dice came from: the one kind that rolled,
+// or mixed. A roll with no dice at all (a bare constant) is csprng: there is
+// nothing else it could be.
+func sourceLabel(quantum, csprng, physical int) string {
+	label, kinds := "csprng", 0
+	for _, k := range []struct {
+		n     int
+		label string
+	}{{quantum, "quantum"}, {csprng, "csprng"}, {physical, "pixels"}} {
+		if k.n > 0 {
+			label, kinds = k.label, kinds+1
+		}
+	}
+	if kinds > 1 {
 		return "mixed"
 	}
+	return label
 }
 
 func (s *server) roll(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +127,13 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if st == nil {
 		st = &dice.Structured{Formulas: []dice.Formula{{Formula: req.Expr, Label: req.Label}}}
 	}
-	c := &counter{src: s.src()}
+	c := &counter{src: s.src(r.Context())}
 	res, err := dice.RollStructured(*st, req.Physical, c)
+	quantum := 0
+	if q, ok := c.src.(quantumSource); ok {
+		q.Done()
+		quantum = q.Quantum()
+	}
 	if err != nil {
 		var de *dice.Error
 		if !errors.As(err, &de) {
@@ -133,7 +151,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, e)
 		return
 	}
-	source, id := sourceLabel(c.n, len(req.Physical)), ulid.Make().String()
+	source, id := sourceLabel(quantum, c.n-quantum, len(req.Physical)), ulid.Make().String()
 	var resp any = structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id}
 	if req.Structured == nil {
 		sec := res.Sections[0]

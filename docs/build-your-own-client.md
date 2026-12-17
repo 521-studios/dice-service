@@ -64,7 +64,9 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client.
 
+`source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
+
 ## Coming
 
 - Registering physical dice (Pixels) and rolling into a Let's Roll game.
-- `source: quantum` rolls from the ANU entropy pool, and public fairness stats at `/api/dice/fairness`.
+- Public fairness stats at `/api/dice/fairness`.

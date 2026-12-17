@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/entropy"
 )
 
 func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.ResponseRecorder {
@@ -23,7 +25,7 @@ func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.Res
 }
 
 func TestOriginGate(t *testing.T) {
-	h, err := New([]string{"current", "", "previous"}, Auth{}, nil, nil)
+	h, err := New([]string{"current", "", "previous"}, Auth{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,14 +52,14 @@ func TestOriginGate(t *testing.T) {
 
 func TestNewRefusesEmptySecret(t *testing.T) {
 	for _, in := range [][]string{nil, {""}, {"", ""}} {
-		if _, err := New(in, Auth{}, nil, nil); err == nil {
+		if _, err := New(in, Auth{}, nil, nil, nil); err == nil {
 			t.Errorf("New(%q) accepted an empty secret", in)
 		}
 	}
 }
 
 func TestHealthz(t *testing.T) {
-	h, _ := New([]string{"s"}, Auth{}, nil, nil)
+	h, _ := New([]string{"s"}, Auth{}, nil, nil, nil)
 	rec := do(t, h, "GET", "/api/dice/healthz", "s")
 	if rec.Code != 200 || rec.Body.String() != `{"ok":true}` || rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("%d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
@@ -73,14 +75,14 @@ func TestHealthz(t *testing.T) {
 func TestOriginSecretIsTrimmed(t *testing.T) {
 	// A secret saved with a trailing newline must still match the header
 	// CloudFront sends, which can't carry one.
-	h, err := New([]string{"abc123\n"}, Auth{}, nil, nil)
+	h, err := New([]string{"abc123\n"}, Auth{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rec := do(t, h, "GET", "/api/dice/healthz", "abc123"); rec.Code != 200 {
 		t.Errorf("trimmed secret: %d", rec.Code)
 	}
-	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil); err == nil {
+	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil, nil); err == nil {
 		t.Error("an all-whitespace secret was accepted")
 	}
 }
@@ -120,7 +122,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 // the two from Auth.
 func TestRouteRules(t *testing.T) {
 	roll, read := auth.Rules{PATScope: "dice.write"}, auth.Rules{PATScope: "dice.read"}
-	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{})
+	s := newServer(Auth{RollRules: roll, HistoryRules: read}, nil, &fakeHistory{}, entropy.NewPool(nil, ""))
 	if s.rollRules.PATScope != "dice.write" || s.historyRules.PATScope != "dice.read" {
 		t.Fatalf("newServer rules: roll %+v, history %+v", s.rollRules, s.historyRules)
 	}
@@ -129,7 +131,7 @@ func TestRouteRules(t *testing.T) {
 		got = append(got, r.PATScope)
 		return auth.Caller{Kind: auth.User, Sub: "u1"}, nil
 	}
-	s.src = func() dice.Source { return &dice.Scripted{Faces: []int{1}} }
+	s.src = func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{1}} }
 	serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
 	serve(s, "GET", "/api/dice/rolls", "")
 	if strings.Join(got, ",") != "dice.write,dice.read" {
