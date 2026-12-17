@@ -10,6 +10,7 @@ service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.y
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/fairness every rolled die: STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot, history.json series + exports, FAIRNESS_ALARM; read.go serves them to the public GET /api/dice/fairness… routes (5-min instance cache)
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
+service/internal/devices Pixels registry: DEVICE#<pixel_id>/DEVICE (owner, sides; the lock a roll's device_id is checked against) + USER#<sub>/DEVICE#<pixel_id>, written in one transaction
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas

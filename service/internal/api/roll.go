@@ -138,6 +138,10 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "on_behalf_of needs a service token"})
 		return
 	}
+	owner, via := attribute(caller, req.OnBehalfOf)
+	if !s.checkDevices(w, r.Context(), owner, req.Physical) {
+		return
+	}
 	st := req.Structured
 	if st == nil {
 		st = &dice.Structured{Formulas: []dice.Formula{{Formula: req.Expr, Label: req.Label}}}
@@ -189,7 +193,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	}
 	// An attributed roll is shown only once it's in the user's history, so a
 	// failed save can't become a quiet reroll-until-you-like-it.
-	if owner, via := attribute(caller, req.OnBehalfOf); owner != "" && s.history != nil {
+	if owner != "" && s.history != nil {
 		rec := history.Record{RollID: id, At: time.Now().UTC(), Via: via, Result: body}
 		if err := s.history.Put(r.Context(), owner, rec); err != nil {
 			log.Printf("roll: %v", err)
@@ -238,7 +242,7 @@ func (s *server) record(ctx context.Context, kind auth.CallerKind, rolled []fair
 		reporter = fairness.Pixels521
 	}
 	for _, p := range physical {
-		rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Source: reporter})
+		rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Source: reporter, Device: p.DeviceID})
 	}
 	if err := s.fair.Record(ctx, rolled); err != nil {
 		log.Printf("roll: %v", err)

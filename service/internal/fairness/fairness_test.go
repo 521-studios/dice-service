@@ -51,7 +51,7 @@ func TestCounts(t *testing.T) {
 	at := time.Date(2026, 12, 17, 23, 0, 0, 0, time.UTC)
 	db := &fakeDB{}
 	r := newAt(db, &at)
-	if err := r.Record(context.Background(), []Die{{20, 17, Quantum}, {20, 17, Quantum}, {20, 3, Quantum}, {6, 2, CSPRNG}}); err != nil {
+	if err := r.Record(context.Background(), []Die{{20, 17, Quantum, ""}, {20, 17, Quantum, ""}, {20, 3, Quantum, ""}, {6, 2, CSPRNG, ""}, {6, 4, Pixels521, "px1"}, {6, 4, Pixels521, "px1"}}); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]*dynamodb.UpdateItemInput{}
@@ -60,12 +60,16 @@ func TestCounts(t *testing.T) {
 	}
 	d20 := got["STATS#d20#quantum DAY#2026-12-17"]
 	d6 := got["STATS#d6#csprng DAY#2026-12-17"]
-	if len(db.updates) != 2 || d20 == nil || d6 == nil {
+	dev := got["DEVSTATS#px1 DAY#2026-12-17"]
+	if len(db.updates) != 4 || d20 == nil || d6 == nil || got["STATS#d6#pixels-521 DAY#2026-12-17"] == nil || dev == nil {
 		t.Fatalf("updates: %v", got)
 	}
 	if aws.ToString(d20.UpdateExpression) != "ADD n :n, f3 :f3, f17 :f17" ||
 		s(d20.ExpressionAttributeValues[":n"]) != "3" || s(d20.ExpressionAttributeValues[":f17"]) != "2" || s(d20.ExpressionAttributeValues[":f3"]) != "1" {
 		t.Errorf("d20 update: %s %v", aws.ToString(d20.UpdateExpression), d20.ExpressionAttributeValues)
+	}
+	if aws.ToString(dev.UpdateExpression) != "ADD n :n, f4 :f4" || s(dev.ExpressionAttributeValues[":n"]) != "2" {
+		t.Errorf("device update: %s %v", aws.ToString(dev.UpdateExpression), dev.ExpressionAttributeValues)
 	}
 	if len(db.puts) != 0 {
 		t.Errorf("flushed early: %d puts", len(db.puts))
@@ -77,14 +81,14 @@ func TestSequenceFlush(t *testing.T) {
 	db := &fakeDB{}
 	r := newAt(db, &at)
 	ctx := context.Background()
-	_ = r.Record(ctx, []Die{{6, 5, Quantum}, {6, 1, Quantum}})
+	_ = r.Record(ctx, []Die{{6, 5, Quantum, ""}, {6, 1, Quantum, ""}})
 	at = at.Add(30 * time.Second)
-	_ = r.Record(ctx, []Die{{6, 6, Quantum}})
+	_ = r.Record(ctx, []Die{{6, 6, Quantum, ""}})
 	if len(db.puts) != 0 {
 		t.Fatalf("flushed within the minute: %d", len(db.puts))
 	}
 	at = at.Add(31 * time.Second) // 61s since the last flush
-	_ = r.Record(ctx, []Die{{6, 2, Quantum}})
+	_ = r.Record(ctx, []Die{{6, 2, Quantum, ""}})
 	if len(db.puts) != 1 {
 		t.Fatalf("puts after a minute: %d", len(db.puts))
 	}
@@ -105,7 +109,7 @@ func TestSequenceFlush(t *testing.T) {
 	// 4096 faces flush at once, as the instance's next batch.
 	many := make([]Die, batchFaces)
 	for i := range many {
-		many[i] = Die{4, i%4 + 1, CSPRNG}
+		many[i] = Die{4, i%4 + 1, CSPRNG, ""}
 	}
 	_ = r.Record(ctx, many)
 	if len(db.puts) != 2 || s(db.puts[1].Item["sk"]) != "inst#000001" {
@@ -116,7 +120,7 @@ func TestSequenceFlush(t *testing.T) {
 func TestCountError(t *testing.T) {
 	at := time.Now()
 	db := &fakeDB{err: errors.New("throttled")}
-	if err := newAt(db, &at).Record(context.Background(), []Die{{6, 1, CSPRNG}}); err == nil {
+	if err := newAt(db, &at).Record(context.Background(), []Die{{6, 1, CSPRNG, ""}}); err == nil {
 		t.Error("a failed count must be an error")
 	}
 }

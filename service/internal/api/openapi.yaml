@@ -45,7 +45,17 @@ components:
       properties:
         die: {type: integer, minimum: 1, maximum: 1000}
         face: {type: integer, minimum: 1}
-        device_id: {type: string}
+        device_id:
+          type: string
+          description: A Pixel registered with POST /api/dice/devices. It must belong to the roll's user (the signed-in caller, or a service token's on_behalf_of), and die must equal its sides. Its faces are also counted per device.
+    Device:
+      type: object
+      required: [pixel_id, name, sides, registered_at]
+      properties:
+        pixel_id: {type: string, maxLength: 64}
+        name: {type: string, maxLength: 100}
+        sides: {type: integer, minimum: 1, maximum: 1000}
+        registered_at: {type: string, format: date-time}
     RollRequest:
       type: object
       description: Exactly one of expr or structured.
@@ -166,7 +176,9 @@ paths:
                   - $ref: "#/components/schemas/StructuredResult"
         "400": {description: Bad notation or request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "401": {description: A credential was sent and refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
-        "403": {description: "The token lacks the scope: dice.write for a PAT, dice:roll for a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403":
+          description: "The token lacks the scope (dice.write for a PAT, dice:roll for a service token), or a physical device_id belongs to someone else"
+          content: {application/json: {schema: {oneOf: [{$ref: "#/components/schemas/AuthError"}, {$ref: "#/components/schemas/Error"}]}}}
         "429":
           description: Too many anonymous rolls from this address (300 per 5 minutes), or the limit couldn't be checked just now. Sign in, or wait.
           headers: {Retry-After: {schema: {type: integer}}}
@@ -203,6 +215,75 @@ paths:
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.read, or a service token (they can't read history)", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "500": {description: "Try again with the same token: sign-in is briefly unavailable, or the history couldn't be read", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/devices:
+    post:
+      summary: Register a Pixel to yourself
+      description: Registering one you already have, with the same sides, returns it unchanged, so a client can register on every start.
+      security: [{user: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pixel_id, sides]
+              properties:
+                pixel_id: {type: string, minLength: 1, maxLength: 64}
+                sides: {type: integer, minimum: 1, maximum: 1000}
+                name: {type: string, maxLength: 100}
+      responses:
+        "200": {description: The registered die, content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
+        "400": {description: Bad pixel_id, sides or name, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "409": {description: "Registered to someone else (its owner must release it), or to you with different sides", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    get:
+      summary: Your registered Pixels
+      security: [{user: []}]
+      responses:
+        "200":
+          description: Your dice, by pixel_id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices: {type: array, items: {$ref: "#/components/schemas/Device"}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/devices/{pixel_id}:
+    parameters:
+      - {name: pixel_id, in: path, required: true, schema: {type: string}}
+    patch:
+      summary: Rename one of your Pixels
+      security: [{user: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, maxLength: 100}
+      responses:
+        "200": {description: The renamed die, content: {application/json: {schema: {$ref: "#/components/schemas/Device"}}}}
+        "400": {description: Bad name, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    delete:
+      summary: Release one of your Pixels, so anyone can register it
+      security: [{user: []}]
+      responses:
+        "204": {description: Released}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:
       summary: The newest fairness snapshot (all dice and sources)

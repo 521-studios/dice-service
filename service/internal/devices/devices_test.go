@@ -1,0 +1,187 @@
+package devices
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// fake honours only the exact conditions the store writes, so a changed
+// expression stops being enforced and the tests fail.
+type fake struct {
+	rows map[[2]string]map[string]types.AttributeValue
+	err  error
+}
+
+func key(m map[string]types.AttributeValue) [2]string {
+	return [2]string{m["pk"].(*types.AttributeValueMemberS).Value, m["sk"].(*types.AttributeValueMemberS).Value}
+}
+
+func (f *fake) holds(cond *string, vals map[string]types.AttributeValue, k [2]string) bool {
+	row, exists := f.rows[k]
+	switch aws.ToString(cond) {
+	case "attribute_not_exists(pk)":
+		return !exists
+	case "attribute_exists(pk)":
+		return exists
+	case "#o = :sub":
+		return exists && row["owner"].(*types.AttributeValueMemberS).Value == vals[":sub"].(*types.AttributeValueMemberS).Value
+	}
+	panic("unexpected condition " + aws.ToString(cond))
+}
+
+func (f *fake) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	for _, it := range in.TransactItems {
+		switch {
+		case it.Put != nil && !f.holds(it.Put.ConditionExpression, nil, key(it.Put.Item)):
+			return nil, &types.TransactionCanceledException{}
+		case it.Delete != nil && !f.holds(it.Delete.ConditionExpression, it.Delete.ExpressionAttributeValues, key(it.Delete.Key)):
+			return nil, &types.TransactionCanceledException{}
+		}
+	}
+	for _, it := range in.TransactItems {
+		if it.Put != nil {
+			f.rows[key(it.Put.Item)] = it.Put.Item
+		} else {
+			delete(f.rows, key(it.Delete.Key))
+		}
+	}
+	return &dynamodb.TransactWriteItemsOutput{}, nil
+}
+
+func (f *fake) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &dynamodb.GetItemOutput{Item: f.rows[key(in.Key)]}, nil
+}
+
+func (f *fake) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	k := key(in.Key)
+	if !f.holds(in.ConditionExpression, nil, k) {
+		return nil, &types.ConditionalCheckFailedException{}
+	}
+	if aws.ToString(in.UpdateExpression) != "SET #n = :n" || in.ExpressionAttributeNames["#n"] != "name" {
+		panic("unexpected update")
+	}
+	f.rows[k]["name"] = in.ExpressionAttributeValues[":n"]
+	return &dynamodb.UpdateItemOutput{Attributes: f.rows[k]}, nil
+}
+
+// Query pages one row at a time, so List has to follow LastEvaluatedKey.
+func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	pk := in.ExpressionAttributeValues[":pk"].(*types.AttributeValueMemberS).Value
+	pre := in.ExpressionAttributeValues[":dev"].(*types.AttributeValueMemberS).Value
+	var sks []string
+	for k := range f.rows {
+		if k[0] == pk && strings.HasPrefix(k[1], pre) {
+			sks = append(sks, k[1])
+		}
+	}
+	sort.Strings(sks)
+	after := ""
+	if in.ExclusiveStartKey != nil {
+		after = key(in.ExclusiveStartKey)[1]
+	}
+	for _, sk := range sks {
+		if sk > after {
+			row := f.rows[[2]string{pk, sk}]
+			return &dynamodb.QueryOutput{Items: []map[string]types.AttributeValue{row}, LastEvaluatedKey: row}, nil
+		}
+	}
+	return &dynamodb.QueryOutput{}, nil
+}
+
+func newStore() (*Store, *fake) {
+	f := &fake{rows: map[[2]string]map[string]types.AttributeValue{}}
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	return &Store{DB: f, Table: "t", Now: func() time.Time { return at }}, f
+}
+
+func TestRegistry(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore()
+	d20 := Device{PixelID: "px1", Name: "Red", Sides: 20}
+	got, err := s.Register(ctx, "alice", d20)
+	if err != nil || got.Name != "Red" || got.RegisteredAt.IsZero() {
+		t.Fatalf("register: %+v %v", got, err)
+	}
+	// Same owner, same sides: idempotent, keeps the stored name.
+	if again, err := s.Register(ctx, "alice", Device{PixelID: "px1", Name: "other", Sides: 20}); err != nil || again.Name != "Red" {
+		t.Errorf("re-register: %+v %v", again, err)
+	}
+	if _, err := s.Register(ctx, "alice", Device{PixelID: "px1", Sides: 6}); !errors.Is(err, ErrTaken) {
+		t.Errorf("re-register as a d6: %v", err)
+	}
+	if _, err := s.Register(ctx, "bob", d20); !errors.Is(err, ErrTaken) {
+		t.Errorf("bob takes alice's: %v", err)
+	}
+	if owner, sides, err := s.Owner(ctx, "px1"); owner != "alice" || sides != 20 || err != nil {
+		t.Errorf("owner: %q %d %v", owner, sides, err)
+	}
+	if _, _, err := s.Owner(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("owner of unregistered: %v", err)
+	}
+	if _, err := s.Register(ctx, "alice", Device{PixelID: "px2", Name: "Blue", Sides: 6}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := s.List(ctx, "alice")
+	if err != nil || len(ds) != 2 || ds[0].PixelID != "px1" || ds[1].Sides != 6 {
+		t.Errorf("list: %+v %v", ds, err)
+	}
+	if ds, err := s.List(ctx, "bob"); err != nil || ds == nil || len(ds) != 0 {
+		t.Errorf("bob's list: %#v %v", ds, err)
+	}
+	if d, err := s.Rename(ctx, "alice", "px1", "Lucky"); err != nil || d.Name != "Lucky" || d.Sides != 20 {
+		t.Errorf("rename: %+v %v", d, err)
+	}
+	if _, err := s.Rename(ctx, "bob", "px1", "Mine"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob renames alice's: %v", err)
+	}
+	if err := s.Delete(ctx, "bob", "px1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob releases alice's: %v", err)
+	}
+	if err := s.Delete(ctx, "alice", "px1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(ctx, "bob", d20); err != nil {
+		t.Errorf("bob registers it once released: %v", err)
+	}
+}
+
+func TestStoreErrors(t *testing.T) {
+	s, f := newStore()
+	f.err = errors.New("boom")
+	ctx := context.Background()
+	if _, err := s.Register(ctx, "a", Device{PixelID: "p", Sides: 20}); err == nil || errors.Is(err, ErrTaken) {
+		t.Errorf("register: %v", err)
+	}
+	if _, err := s.List(ctx, "a"); err == nil {
+		t.Error("list")
+	}
+	if _, err := s.Rename(ctx, "a", "p", "n"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("rename: %v", err)
+	}
+	if err := s.Delete(ctx, "a", "p"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("delete: %v", err)
+	}
+	if _, _, err := s.Owner(ctx, "p"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("owner: %v", err)
+	}
+}
