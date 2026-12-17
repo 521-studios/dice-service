@@ -157,6 +157,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/dice/devices", s.listDevices)
 	mux.HandleFunc("PATCH /api/dice/devices/{pixel_id}", s.renameDevice)
 	mux.HandleFunc("DELETE /api/dice/devices/{pixel_id}", s.deleteDevice)
+	mux.HandleFunc("PUT /api/dice/devices/{pixel_id}/binding", s.bindDevice)
+	mux.HandleFunc("DELETE /api/dice/devices/{pixel_id}/binding", s.unbindDevice)
 	mux.HandleFunc("POST /api/dice/hook", s.mintHook)
 	mux.HandleFunc("GET /api/dice/hook", s.getHook)
 	mux.HandleFunc("DELETE /api/dice/hook", s.revokeHook)

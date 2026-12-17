@@ -32,6 +32,14 @@ type Device struct {
 	RegisteredAt time.Time  `json:"registered_at"`
 	LastSeen     *time.Time `json:"last_seen,omitempty"` // last webhook roll
 	Battery      *float64   `json:"battery,omitempty"`   // 0 to 1, as of LastSeen
+	Binding      *Binding   `json:"binding,omitempty"`   // where webhook rolls are forwarded
+}
+
+// Binding sends a device's webhook rolls to a table in another app.
+type Binding struct {
+	App         string `json:"app"` // "lets-roll"
+	GameID      string `json:"game_id"`
+	CharacterID string `json:"character_id,omitempty"`
 }
 
 // DB is the DynamoDB calls the registry makes.
@@ -140,6 +148,35 @@ func (s *Store) Rename(ctx context.Context, sub, id, name string) (Device, error
 	}
 	if err != nil {
 		return Device{}, fmt.Errorf("devices: rename: %w", err)
+	}
+	return decode(out.Attributes)
+}
+
+// Bind sets where one of sub's devices forwards its webhook rolls; nil
+// clears it.
+func (s *Store) Bind(ctx context.Context, sub, id string, b *Binding) (Device, error) {
+	in := &dynamodb.UpdateItemInput{
+		TableName:           aws.String(s.Table),
+		Key:                 userKey(sub, id),
+		UpdateExpression:    aws.String("REMOVE binding"),
+		ConditionExpression: aws.String("attribute_exists(pk)"),
+		ReturnValues:        types.ReturnValueAllNew,
+	}
+	if b != nil {
+		m := map[string]types.AttributeValue{"app": str(b.App), "game_id": str(b.GameID)}
+		if b.CharacterID != "" {
+			m["character_id"] = str(b.CharacterID)
+		}
+		in.UpdateExpression = aws.String("SET binding = :b")
+		in.ExpressionAttributeValues = map[string]types.AttributeValue{":b": &types.AttributeValueMemberM{Value: m}}
+	}
+	out, err := s.DB.UpdateItem(ctx, in)
+	var cond *types.ConditionalCheckFailedException
+	if errors.As(err, &cond) {
+		return Device{}, ErrNotFound
+	}
+	if err != nil {
+		return Device{}, fmt.Errorf("devices: bind: %w", err)
 	}
 	return decode(out.Attributes)
 }
@@ -269,6 +306,17 @@ func decode(it map[string]types.AttributeValue) (Device, error) {
 			return Device{}, fmt.Errorf("devices: battery: %w", err)
 		}
 		d.Battery = &b
+	}
+	if v, ok := it["binding"].(*types.AttributeValueMemberM); ok {
+		app, ok1 := v.Value["app"].(*types.AttributeValueMemberS)
+		game, ok2 := v.Value["game_id"].(*types.AttributeValueMemberS)
+		if !ok1 || !ok2 {
+			return Device{}, errors.New("devices: malformed binding")
+		}
+		d.Binding = &Binding{App: app.Value, GameID: game.Value}
+		if c, ok := v.Value["character_id"].(*types.AttributeValueMemberS); ok {
+			d.Binding.CharacterID = c.Value
+		}
 	}
 	return d, nil
 }

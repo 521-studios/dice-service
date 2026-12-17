@@ -18,6 +18,7 @@ type Devices interface {
 	Register(ctx context.Context, sub string, d devices.Device) (devices.Device, error)
 	List(ctx context.Context, sub string) ([]devices.Device, error)
 	Rename(ctx context.Context, sub, id, name string) (devices.Device, error)
+	Bind(ctx context.Context, sub, id string, b *devices.Binding) (devices.Device, error)
 	Delete(ctx context.Context, sub, id string) error
 	Seen(ctx context.Context, sub, id string, battery *float64) error
 	Owner(ctx context.Context, id string) (owner string, sides int, err error)
@@ -123,6 +124,39 @@ func (s *server) renameDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.devices.Rename(r.Context(), sub, r.PathValue("pixel_id"), req.Name)
+	s.deviceResult(w, err, func() { writeJSON(w, http.StatusOK, d) })
+}
+
+// bindDevice sends a device's webhook rolls to a lets-roll table. lets-roll
+// checks, when a roll arrives, that the owner may roll there.
+func (s *server) bindDevice(w http.ResponseWriter, r *http.Request) {
+	sub, ok := s.deviceOwner(w, r)
+	if !ok {
+		return
+	}
+	var b devices.Binding
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the body must be JSON: " + err.Error()})
+		return
+	}
+	switch {
+	case b.App != "lets-roll":
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: `app must be "lets-roll"`})
+		return
+	case b.GameID == "" || len(b.GameID) > maxPixelID || len(b.CharacterID) > maxPixelID:
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: fmt.Sprintf("game_id must be 1 to %d bytes, character_id at most %d", maxPixelID, maxPixelID)})
+		return
+	}
+	d, err := s.devices.Bind(r.Context(), sub, r.PathValue("pixel_id"), &b)
+	s.deviceResult(w, err, func() { writeJSON(w, http.StatusOK, d) })
+}
+
+func (s *server) unbindDevice(w http.ResponseWriter, r *http.Request) {
+	sub, ok := s.deviceOwner(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.devices.Bind(r.Context(), sub, r.PathValue("pixel_id"), nil)
 	s.deviceResult(w, err, func() { writeJSON(w, http.StatusOK, d) })
 }
 
