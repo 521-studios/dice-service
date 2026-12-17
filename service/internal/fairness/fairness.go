@@ -1,6 +1,7 @@
 // Package fairness records every die the service rolls, for the daily
 // fairness job (ej33.5): exact face counts per day, die size and source
-// (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll), and each
+// (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll; a named
+// Pixel also under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
 // instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
 // uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
 package fairness
@@ -36,10 +37,12 @@ const (
 	flushEvery   = time.Minute
 )
 
-// Die is one face rolled, and where it came from.
+// Die is one face rolled, and where it came from. Device is the registered
+// Pixel a physical face was read from, if the roll named one.
 type Die struct {
 	Sides, Face int
 	Source      string
+	Device      string
 }
 
 // DB is the DynamoDB calls the recorder makes.
@@ -103,15 +106,23 @@ func (r *Recorder) Record(ctx context.Context, dice []Die) error {
 	return r.flush(ctx, b, now)
 }
 
-// count adds the roll's faces to each die size and source's day item.
+// count adds the roll's faces to each die size and source's day item, and a
+// named Pixel's faces to its own, DEVSTATS#<pixel_id>#d<sides> (a Pixel
+// re-registered as another size counts as another die). The daily job's
+// STATS# scan doesn't read DEVSTATS#.
 func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 	groups := map[string]map[int]int{}
-	for _, d := range dice {
-		pk := fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source)
+	add := func(pk string, face int) {
 		if groups[pk] == nil {
 			groups[pk] = map[int]int{}
 		}
-		groups[pk][d.Face]++
+		groups[pk][face]++
+	}
+	for _, d := range dice {
+		add(fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source), d.Face)
+		if d.Device != "" {
+			add(fmt.Sprintf("DEVSTATS#%s#d%d", d.Device, d.Sides), d.Face)
+		}
 	}
 	for pk, faces := range groups {
 		keys := make([]int, 0, len(faces))

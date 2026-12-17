@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 
 	"github.com/521studios/dice-service/internal/api"
+	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -27,19 +28,21 @@ const originVerify = "local"
 func main() {
 	ctx := context.Background()
 	var hist api.History
+	var dev api.Devices
 	if table := os.Getenv("TABLE"); table != "" {
 		cfg, err := config.LoadDefaultConfig(ctx)
 		if err != nil {
 			log.Fatalf("startup: aws config: %v", err)
 		}
-		hist = &history.Store{DB: dynamodb.NewFromConfig(cfg), Table: table}
+		db := dynamodb.NewFromConfig(cfg)
+		hist, dev = &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}
 	}
 	var stats api.Stats
 	dir := os.Getenv("FAIRNESS_DIR")
 	if dir != "" {
 		stats = dirStats(dir)
 	}
-	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, nil, nil, stats)
+	h, err := api.New([]string{originVerify}, api.AuthFromEnv(ctx), nil, hist, dev, nil, nil, stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

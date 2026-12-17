@@ -34,6 +34,8 @@ Notation is DiceBag's, with dice up to d1000:
 |---|---|---|
 | 400 | Bad notation or request. `pos` is the character offset of the problem, and `formula` is the section index for a structured roll. | Show the `error` to the user, with the position marked. |
 | 401 | You sent a credential and it was refused (expired, wrong audience). We never fall back to anonymous. | Get a fresh token, or send none. |
+| 403 | The token lacks a scope the route needs, or a `physical` face names a device registered to someone else. | Mint a token with the scope; register your own die. |
+| 409 | Registering a die that's someone else's, or yours with different sides. | Its owner releases it with `DELETE`. |
 | 429 | Over the anonymous limit: 300 rolls per 5 minutes per address, or the limit couldn't be checked just now. | Wait for `Retry-After`, or sign in. |
 | 500 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept), or the fairness data couldn't be read. | Retry; keep your token. |
 
@@ -66,6 +68,21 @@ A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Serv
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
+## Physical dice (Pixels)
+
+A face read off a real die goes in `physical`, and it's used in place of the first die of that size in the roll:
+
+```bash
+curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" \
+  -d '{"expr":"1d20+5","physical":[{"die":20,"face":17,"device_id":"<pixel id>"}]}'
+```
+
+`device_id` is optional, but with it the face is checked and counted against that die. To use one, register the die to yourself first (a sign-in token, or a PAT with `dice.write`):
+- `POST /api/dice/devices` with `{"pixel_id","sides","name"}` registers it. Doing it again with the same sides returns it unchanged, so it's safe on every start. A die someone else has registered is a 409 until they release it.
+- `GET /api/dice/devices` lists yours, `PATCH /api/dice/devices/<pixel_id>` with `{"name"}` renames one, and `DELETE /api/dice/devices/<pixel_id>` releases it.
+
+A roll that names a device must come from its owner (or a backend's `on_behalf_of` the owner), with `die` equal to its sides. Otherwise it's a 400, or a 403 if the die is someone else's. We can't verify a physical face, so physical dice are always counted as self-reported, apart from the quantum and csprng stats.
+
 ## Fairness stats
 
 Every die rolled is counted and tested daily. These routes need no sign-in and are cached for 5 minutes:
@@ -80,4 +97,4 @@ The same data is charted at `/dice/fairness` on the same host.
 
 ## Coming
 
-- Registering physical dice (Pixels) and rolling into a Let's Roll game.
+- The Pixels phone app's webhook, and rolling a registered die into a Let's Roll game.
