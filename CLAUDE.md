@@ -4,15 +4,15 @@ The 521 dice roller as a service: anyone rolls, every app calls it, and fairness
 
 ## Layout
 ```
-service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret, serves internal/api
+service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served)
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
-service/internal/entropy quantum pool, request side: pop ANU chunks, per-die source
+service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
 service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and the daily fairness job)
-terraform/               Lambda (arm64), Function URL, DynamoDB table, origin-verify secret, IAM
+terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm
 docs/                    build-your-own-client.md, rotate-origin-verify.md
 .reviewers/              review-loop roster (Go set from party-treasure-api, plus dice-correctness-reviewer)
 .githooks/pre-commit     gofmt gate (`git config core.hooksPath .githooks`)
@@ -54,7 +54,10 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 ## Randomness
 - `Source.Roll(sides)` is the only thing that produces numbers.
 - `Sampler` turns bytes into faces: 16-bit words, rejection above the largest multiple of sides. `TestSamplerExact` proves every die size from 1 to 1000 exactly uniform.
-- In production each roll gets an `entropy.Draw`: it pops the oldest ANU chunk (`ENTROPY`/`<ulid>`) with a conditional delete plus `ADD level -1` on `ENTROPY_LEVEL`/`LEVEL`, in one transaction, and uses each byte once through `FaceFromWord`. When the pool is empty or DynamoDB fails, dice use `CryptoSource` (crypto/rand) and the instance stops trying for a minute. A die is quantum only if its accepted word came from the pool; the roll is `quantum`, `csprng`, `pixels`, or `mixed`. Nothing refills the pool yet (the stream-triggered ANU refill is the next ej33.4 PR), so today every die is csprng.
+- In production each roll gets an `entropy.Draw`: it pops the oldest ANU chunk (`ENTROPY`/`<ulid>`) with a conditional delete plus `ADD level -1` on `ENTROPY_LEVEL`/`LEVEL`, in one transaction, and uses each byte once through `FaceFromWord`. When the pool is empty or DynamoDB fails, dice use `CryptoSource` (crypto/rand) and the instance stops trying for a minute. A die is quantum only if its accepted word came from the pool; the roll is `quantum`, `csprng`, `pixels`, or `mixed`.
+- Refill (`entropy.Refiller`, same Lambda): the table's stream invokes it when a write leaves `ENTROPY_LEVEL` below `Low` (8, 10% of `Capacity`, 80 chunks of 256 B = one ANU call), and EventBridge runs it daily at 09:00 UTC. It takes the `ENTROPY_REFILL` lease (2 min; 1 h after an ANU or write failure), recounts the chunks, and if below `Low` spends one ANU call under the `ENTROPY_BUDGET#<yyyy-mm>` guard. It then sets the level to the recount, but only if it changed: a rewrite of a low level would re-trigger the stream. Requests never call ANU. Refill errors are logged, never returned, so Lambda never retries into another call.
+- ANU: `GET https://api.quantumnumbers.anu.edu.au?length=1024&type=hex16&size=10`, header `x-api-key` from `dice-service/<env>/anu-api-key`. **Staging and production share one key** (100 calls a month), so `anu_monthly_cap` is 15 in staging (the default) and must be 80 in production.
+- Lambda can't filter DynamoDB numbers with `<`, so the stream filter lists the levels -1 to 7; `TestLowMatchesTheStreamFilter` keeps it in step with `Low`. The daily run logs `ENTROPY_EMPTY` if the pool is still empty, which sets the `dice-service-<env>-entropy-empty` alarm (no action yet: no SNS topic).
 - Tests use `Scripted` (exact faces) and `Seeded` (PCG through the sampler).
 
 ## Tests

@@ -38,3 +38,9 @@ variable "user_audiences" {
   type        = list(string)
   default     = []
 }
+
+variable "anu_monthly_cap" {
+  description = "ANU calls the refill may spend a calendar month (the free key allows 100; staging and production may share it)"
+  type        = number
+  default     = 15
+}
