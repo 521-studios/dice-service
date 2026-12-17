@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -142,6 +144,13 @@ func TestFairnessExport(t *testing.T) {
 		"/api/dice/fairness/export/2026-12-17/counts.csvx",
 		"/api/dice/fairness/export/2026-12-17/sequences/d20-quantum.bin.gz/x",
 		"/api/dice/fairness/export/2026-12-17/sequences/D20-quantum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/xcounts.csv",
+		"/api/dice/fairness/export/2026-12-17/sequences/d20-quan_tum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d12345-quantum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d-quantum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d20-.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d20-abcdefghijklmnopqrstu.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/x/sequences/d20-quantum.bin.gz",
 	} {
 		rec := httptest.NewRecorder()
 		s.routes().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -175,7 +184,8 @@ func TestFairnessPage(t *testing.T) {
 		s.routes().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		h := rec.Header()
 		if rec.Code != 200 || h.Get("Content-Type") != ctype || h.Get("Cache-Control") != "public, max-age=300" ||
-			!strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self';") || rec.Body.Len() < 500 {
+			h.Get("Content-Security-Policy") != "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" ||
+			h.Get("X-Content-Type-Options") != "nosniff" || rec.Body.Len() < 500 {
 			t.Errorf("%s: %d %q %q %q (%d bytes)", path, rec.Code, h.Get("Content-Type"), h.Get("Cache-Control"), h.Get("Content-Security-Policy"), rec.Body.Len())
 		}
 	}
@@ -185,5 +195,17 @@ func TestFairnessPage(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), ref) {
 			t.Errorf("page doesn't load %s", ref)
 		}
+	}
+}
+
+// The page's verdict uses the job's alarm line; keep the two in step.
+func TestPageAlarmMatchesJob(t *testing.T) {
+	js, err := page.ReadFile("page/fairness.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("const ALARM = 1e%d;", int(math.Round(math.Log10(fairness.AlarmP))))
+	if !strings.Contains(string(js), want) {
+		t.Errorf("fairness.js doesn't declare %q", want)
 	}
 }

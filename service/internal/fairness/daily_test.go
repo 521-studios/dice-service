@@ -523,6 +523,7 @@ func TestReaderFetchTimeout(t *testing.T) {
 type fakePresign struct {
 	in      *s3.GetObjectInput
 	expires time.Duration
+	err     error
 }
 
 func (f *fakePresign) PresignGetObject(_ context.Context, in *s3.GetObjectInput, opts ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
@@ -532,6 +533,9 @@ func (f *fakePresign) PresignGetObject(_ context.Context, in *s3.GetObjectInput,
 		fn(&o)
 	}
 	f.expires = o.Expires
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &v4.PresignedHTTPRequest{URL: "https://s3.example/signed"}, nil
 }
 
@@ -546,5 +550,26 @@ func TestReaderURL(t *testing.T) {
 	if err != nil || u != "https://s3.example/signed" || aws.ToString(p.in.Bucket) != "bkt" ||
 		aws.ToString(p.in.Key) != "fairness/export/2026-12-17/counts.csv" || p.expires != LinkFor {
 		t.Errorf("%q %v: %+v, %v", u, err, p.in, p.expires)
+	}
+	p.err = errors.New("no credentials")
+	if u, err := r.URL(context.Background(), "export/x"); err == nil || u != "" || !errors.Is(err, p.err) {
+		t.Errorf("failed sign: %q %v", u, err)
+	}
+}
+
+// The band is exactly the counts Outside5Sigma doesn't flag, so the page's
+// shaded band and its red faces always agree.
+func TestBand5Sigma(t *testing.T) {
+	for _, c := range []struct{ n, sides int }{{120, 6}, {1415, 20}, {7123, 100}, {5000, 1000}, {60, 2}, {57073, 20}, {31, 6}} {
+		q := 1 / float64(c.sides)
+		b := band5Sigma(c.n, q)
+		for k := 0; k <= c.n; k++ {
+			if flagged := stats.BinomialExact(k, c.n, q) < p5Sigma; flagged != (k < b[0] || k > b[1]) {
+				t.Fatalf("n=%d d%d: k=%d flagged=%v, band %v", c.n, c.sides, k, flagged, b)
+			}
+		}
+	}
+	if got := counts([]int{40, 20, 20, 20, 20, 0}, 6).Tests.Band5Sigma; got != band5Sigma(120, 1.0/6) {
+		t.Errorf("counts didn't publish the band: %v", got)
 	}
 }

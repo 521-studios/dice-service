@@ -23,6 +23,7 @@ const day = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { mont
 
 function fmtP(p) {
   if (p == null) return '—';
+  if (p === 0) return '< 10⁻³⁰⁸'; // underflowed: smaller than a double holds
   if (p >= 0.001) return p.toFixed(3);
   const [m, e] = p.toExponential(1).split('e');
   return m + ' × ' + pow10(Number(e));
@@ -53,10 +54,11 @@ function niceTicks(lo, hi, count) {
 let snap, hist, die, lastWidth;
 
 async function get(url) {
-  const r = await fetch(url);
+  const failed = new Error("We couldn't load the results. Try again in a few minutes.");
+  const r = await fetch(url).catch(() => { throw failed; });
   if (r.status === 404) throw new Error('No results are published yet. The tests run each night at 00:30 UTC.');
-  if (!r.ok) throw new Error("We couldn't load the results. Try again in a few minutes.");
-  return r.json();
+  if (!r.ok) throw failed;
+  return r.json().catch(() => { throw failed; });
 }
 
 async function load() {
@@ -112,13 +114,14 @@ function panel(d, draws) {
   const seq = d.sequences;
   const st = seq && seq.tests;
   const physical = d.source.startsWith('pixels');
+  // The job's alarm rule (alarms in daily.go), applied to every source.
   const failed =
-    (t && (t.chi_squared.p < ALARM || t.ks.p < ALARM || (t.outside_5sigma || []).length > 0)) ||
+    (t && (t.chi_squared.p < ALARM || t.ks.p < ALARM)) ||
     (st && (st.runs_p < ALARM || Math.min(...st.autocorrelation_p) < ALARM));
-  const [cls, icon, verdict] = !t
-    ? ['wait', '…', 'Not enough rolls to test yet']
-    : failed
-      ? ['bad', '✕', 'Fails the fairness tests']
+  const [cls, icon, verdict] = failed
+    ? ['bad', '✕', 'Fails the fairness tests']
+    : !t
+      ? ['wait', '…', 'Not enough rolls to test yet']
       : ['ok', '✓', 'Consistent with a fair die'];
 
   const p = el('article', { class: 'panel', 'aria-labelledby': `h-${d.source}` },
@@ -129,15 +132,17 @@ function panel(d, draws) {
 
   p.append(el('div', { class: 'tiles' },
     tile('Rolls counted', num(c.n), `${num(d.day.n)} on ${day(snap.date)}`),
-    tile('Fair to within', t ? pct(t.fair_within_pct) : '—', `of 1 in ${num(d.sides)} per face, at 5σ`),
-    tile('Chi-squared p', t ? fmtP(t.chi_squared.p) : '—', 'alarm below 10⁻⁶'),
-    tile('KS p', t ? fmtP(t.ks.p) : '—', 'alarm below 10⁻⁶')));
+    t && failed
+      ? tile('Fair to within', '—', "doesn't apply: it fails the tests")
+      : tile('Fair to within', t ? pct(t.fair_within_pct) : '—', `of 1 in ${num(d.sides)} per face, at 5σ`),
+    pTile('Chi-squared p', t && t.chi_squared.p),
+    pTile('KS p', t && t.ks.p)));
 
   if (!t) {
     p.append(el('p', { class: 'note', text: `Testing starts at ${num(5 * d.sides)} rolls, five per face. So far: ${num(c.n)}.` }));
   } else {
     if (failed && physical) {
-      p.append(el('p', { class: 'note', text: 'A physical die can really be biased, and this one may be. Physical dice never set off our alarm.' }));
+      p.append(el('p', { class: 'note', text: "A physical die can really be biased, and this one may be. Physical dice are self-reported, so they don't count toward our alarm." }));
     }
     p.append(facesFigure(d, draws));
     const rows = hist.filter((h) => h.die === d.die && h.source === d.source);
@@ -151,8 +156,14 @@ function panel(d, draws) {
   return p;
 }
 
-function tile(label, value, note) {
-  return el('div', { class: 'tile' }, el('div', { class: 'label', text: label }), el('div', { class: 'value', text: value }), el('div', { class: 'note', text: note }));
+function tile(label, value, note, title) {
+  return el('div', { class: 'tile' }, el('div', { class: 'label', text: label }), el('div', { class: 'value', text: value, title }), el('div', { class: 'note', text: note }));
+}
+
+// pTile shows a p-value; below the alarm it reads "< 10⁻⁶", exact on hover.
+function pTile(label, p) {
+  if (p == null || p === false) return tile(label, '—', 'alarm below 10⁻⁶');
+  return p < ALARM ? tile(label, '< 10⁻⁶', 'below the alarm', `p = ${fmtP(p)}`) : tile(label, fmtP(p), 'alarm below 10⁻⁶');
 }
 
 function figure(title, about, draws, opts, legend) {
@@ -165,20 +176,28 @@ function facesFigure(d, draws) {
   const c = d.cumulative;
   const q = 1 / d.sides;
   const dev = c.faces.map((f) => ((f / c.n - q) / q) * 100);
+  // The job's exact 5σ count band (older snapshots: the normal ±fair_within_pct).
   const w = c.tests.fair_within_pct;
-  const m = Math.max(w, ...dev.map(Math.abs)) * 1.15;
+  const b = c.tests.band_5sigma;
+  const band = b ? b.map((k) => ((k / c.n - q) / q) * 100) : [-w, w];
+  const m = Math.max(-band[0], band[1], ...dev.map(Math.abs)) * 1.15;
   const flagged = new Set(c.tests.outside_5sigma || []);
   const ticks = niceTicks(-m, m, 4);
+  const faces = [...flagged];
+  const said = faces.slice(0, 3).map((f) => `Face ${f} came up ${(c.faces[f - 1] / (c.n * q)).toFixed(1)}× as often as a fair die would.`);
+  if (faces.length > 3) said.push(`${faces.length - 3} more faces are outside the band.`);
+  if (faces.length && !failedCounts(c.tests)) {
+    said.push(`With ${num(d.sides)} faces, one lands outside now and then by chance, so the verdict rests on the tests above.`);
+  }
   return figure('How far each face is from fair',
-    `Each face's share of the rolls, against an exactly fair 1 in ${num(d.sides)}. A fair die stays inside the shaded 5σ band.`,
+    `Each face's share of the rolls, against an exactly fair 1 in ${num(d.sides)}. A face inside the shaded band passes the 5σ test.`,
     draws, {
       n: d.sides, dots: true, h: 220,
       min: -m, max: m, ticks, fmtY: (v) => (v > 0 ? '+' : '') + num(Math.round(v * 10) / 10) + '%',
-      band: [-w, w], zero: true,
-      bandLabel: '5σ',
+      band, zero: true,
       xLabel: (i) => String(i + 1),
       series: [{ name: 'Faces', color: COLOR.a, v: dev, flag: (i) => flagged.has(i + 1) }],
-      title: `Deviation from fair for each face of the ${d.die}, with the 5σ band at ${pct(w)}.` +
+      title: `Deviation from fair for each face of the ${d.die}, with the 5σ band.` +
         (flagged.size ? ` Outside the band: face ${[...flagged].join(', ')}.` : ' Every face is inside the band.'),
       tip: (i) => ({
         head: `Face ${i + 1}${flagged.has(i + 1) ? ' · outside 5σ' : ''}`,
@@ -187,8 +206,10 @@ function facesFigure(d, draws) {
           [null, (dev[i] > 0 ? '+' : '') + dev[i].toFixed(1) + '%', 'from fair'],
         ],
       }),
-    });
+    }, said.length ? el('p', { class: 'finding', text: said.join(' ') }) : null);
 }
+
+const failedCounts = (t) => t.chi_squared.p < ALARM || t.ks.p < ALARM;
 
 function precisionFigure(rows, draws) {
   const v = rows.map((r) => r.fair_within_pct);
@@ -240,7 +261,7 @@ function orderTests(seq) {
   box.append(el('dl', {},
     el('dt', { text: 'Runs test p' }), el('dd', { text: fmtP(t.runs_p) }),
     el('dt', { text: 'Correlation, lags 1–20' }),
-    el('dd', { text: `lowest p ${fmtP(t.autocorrelation_p[worst])} at lag ${worst + 1} (r = ${t.autocorrelation_r[worst].toFixed(4)})` })));
+    el('dd', { text: `lowest of the 20: p ${fmtP(t.autocorrelation_p[worst])}, at lag ${worst + 1}` })));
   return box;
 }
 
@@ -295,8 +316,6 @@ function chart(box, o) {
 
   if (o.band) {
     svg.append(el('rect', { class: 'band', x: L, width: pw, y: Y(o.band[1]), height: Y(o.band[0]) - Y(o.band[1]) }));
-    svg.append(el('text', { class: 'reflabel', x: L + pw, y: Y(o.band[1]) - 4, text: `+${o.bandLabel}` }));
-    svg.append(el('text', { class: 'reflabel', x: L + pw, y: Y(o.band[0]) + 12, text: `−${o.bandLabel}` }));
   }
   for (const v of o.ticks) {
     svg.append(el('line', { class: v === 0 && o.zero ? 'zero' : 'grid', x1: L, x2: L + pw, y1: Y(v), y2: Y(v) }));

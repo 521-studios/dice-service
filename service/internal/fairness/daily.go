@@ -82,6 +82,7 @@ type CountTests struct {
 	KS            Test    `json:"ks"`
 	FairWithinPct float64 `json:"fair_within_pct"`
 	Outside5Sigma []int   `json:"outside_5sigma,omitempty"`
+	Band5Sigma    [2]int  `json:"band_5sigma"` // the counts a face may have, inclusive, and not be in Outside5Sigma
 }
 
 // p5Sigma is the two-sided p-value of a 5σ normal deviation.
@@ -292,8 +293,20 @@ func counts(faces []int, sides int) Counts {
 			t.Outside5Sigma = append(t.Outside5Sigma, i+1)
 		}
 	}
+	t.Band5Sigma = band5Sigma(c.N, q)
 	c.Tests = t
 	return c
+}
+
+// band5Sigma is the range of counts the exact test doesn't flag: its p
+// falls monotonically away from the mean on each side, so binary search
+// finds both edges.
+func band5Sigma(n int, q float64) [2]int {
+	below := int(math.Floor(float64(n) * q))
+	above := int(math.Ceil(float64(n) * q))
+	lo := sort.Search(below+1, func(k int) bool { return stats.BinomialExact(k, n, q) >= p5Sigma })
+	hi := above + sort.Search(n-above+1, func(i int) bool { return stats.BinomialExact(above+i, n, q) < p5Sigma }) - 1
+	return [2]int{lo, hi}
 }
 
 func sequences(insts map[string][]uint16, sides int) *SeqResult {
