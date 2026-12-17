@@ -114,7 +114,8 @@ func (d *Draw) word() (uint16, bool) {
 		}
 		b, err := d.p.pop(d.ctx)
 		switch {
-		case errors.Is(err, errLost), d.ctx.Err() != nil:
+		case err == nil && len(b) >= 2: // ours, even if the caller has since gone away
+		case errors.Is(err, errLost), err != nil && d.ctx.Err() != nil:
 			// Contention, or the caller went away: not the pool's fault, so
 			// no instance backoff, but this request stops popping.
 			d.dry = true
@@ -181,7 +182,8 @@ func (p *Pool) pop(ctx context.Context) ([]byte, error) {
 		if b, ok := it["bytes"].(*types.AttributeValueMemberB); ok && len(b.Value) >= 2 {
 			return b.Value, nil
 		}
-		log.Printf("entropy: dropped malformed chunk %v", it["sk"])
+		sk, _ := it["sk"].(*types.AttributeValueMemberS)
+		log.Printf("entropy: dropped malformed chunk %+v", sk)
 	}
 	return nil, errLost
 }

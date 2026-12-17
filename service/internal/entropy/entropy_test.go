@@ -238,4 +238,47 @@ func TestDoneTwiceHandsOutNothingTwice(t *testing.T) {
 	if b.Quantum()+c.Quantum() != 1 {
 		t.Fatalf("one word was left; b and c drew %d quantum dice between them", b.Quantum()+c.Quantum())
 	}
+	f.chunks["02"] = []byte{0, 0}
+	if a.Roll(6); a.Quantum() != 1 || len(f.chunks) != 1 {
+		t.Fatalf("a rolled after Done: quantum %d, chunks left %d; want it to stop popping", a.Quantum(), len(f.chunks))
+	}
+}
+
+func TestLostRace(t *testing.T) {
+	reasons := func(codes ...string) *types.TransactionCanceledException {
+		e := &types.TransactionCanceledException{}
+		for _, c := range codes {
+			e.CancellationReasons = append(e.CancellationReasons, types.CancellationReason{Code: aws.String(c)})
+		}
+		return e
+	}
+	for _, tc := range []struct {
+		e    *types.TransactionCanceledException
+		want bool
+	}{
+		{reasons("ConditionalCheckFailed", "None"), true},
+		{reasons("None", "TransactionConflict"), true},
+		{reasons("", "ConditionalCheckFailed"), true},
+		{reasons("ValidationError", "None"), false},
+		{reasons("ConditionalCheckFailed", "ThrottlingError"), false},
+	} {
+		if got := lostRace(tc.e); got != tc.want {
+			t.Errorf("lostRace(%+v) = %v, want %v", tc.e.CancellationReasons, got, tc.want)
+		}
+	}
+}
+
+func TestCancelledAfterPopKeepsTheChunk(t *testing.T) {
+	f := &fake{chunks: map[string][]byte{"01": {0, 0, 0, 1}}}
+	p := NewPool(f, "t")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the fake ignores ctx, so the pop succeeds as if it had finished first
+	d := p.Draw(ctx)
+	if d.Roll(6); d.Quantum() != 1 {
+		t.Fatal("a chunk popped before the cancel was noticed must still be used")
+	}
+	d.Done()
+	if _, q := roll(p, 6, 1); q != 1 {
+		t.Fatal("its leftover word must go back to the pool")
+	}
 }
