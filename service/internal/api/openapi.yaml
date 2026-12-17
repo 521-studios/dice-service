@@ -83,8 +83,8 @@ components:
         note: {type: string}
     Source:
       type: string
-      enum: [csprng, pixels, mixed]
-      description: Where the dice came from. quantum is added with the ANU entropy pool.
+      enum: [quantum, csprng, pixels, mixed]
+      description: Where the dice came from. quantum is ANU's quantum entropy pool, csprng is crypto/rand (used whenever the pool is empty), pixels is physical dice, and mixed is more than one of them.
     ExprResult:
       type: object
       required: [total, sections, source, roll_id]

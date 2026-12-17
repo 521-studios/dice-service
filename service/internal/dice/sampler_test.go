@@ -16,7 +16,7 @@ func TestSamplerExact(t *testing.T) {
 		clear(counts[:sides+1])
 		rejected := 0
 		for w := range wordSpace {
-			f, ok := faceFromWord(uint16(w), sides)
+			f, ok := FaceFromWord(uint16(w), sides)
 			if !ok {
 				rejected++
 				continue
@@ -40,7 +40,7 @@ func TestSamplerExact(t *testing.T) {
 
 // TestSamplerRollIsExact runs the production path, Sampler.Roll, over every
 // 16-bit word in turn: each face must come out exactly limit/sides times. It
-// catches a Roll that drifts from faceFromWord (say, a 15-bit word).
+// catches a Roll that drifts from FaceFromWord (say, a 15-bit word).
 func TestSamplerRollIsExact(t *testing.T) {
 	stream := make([]byte, 2*wordSpace)
 	for w := range wordSpace {

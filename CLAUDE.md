@@ -9,6 +9,7 @@ service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.y
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
+service/internal/entropy quantum pool, request side: pop ANU chunks, per-die source
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
 service/internal/stats   chi-squared, KS, runs, autocorrelation (CI battery and the daily fairness job)
 terraform/               Lambda (arm64), Function URL, DynamoDB table, origin-verify secret, IAM
@@ -53,7 +54,7 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 ## Randomness
 - `Source.Roll(sides)` is the only thing that produces numbers.
 - `Sampler` turns bytes into faces: 16-bit words, rejection above the largest multiple of sides. `TestSamplerExact` proves every die size from 1 to 1000 exactly uniform.
-- In production, `CryptoSource` (crypto/rand) is used; the ANU buffer (.4) will sit behind the same sampler.
+- In production each roll gets an `entropy.Draw`: it pops the oldest ANU chunk (`ENTROPY`/`<ulid>`) with a conditional delete plus `ADD level -1` on `ENTROPY_LEVEL`/`LEVEL`, in one transaction, and uses each byte once through `FaceFromWord`. When the pool is empty or DynamoDB fails, dice use `CryptoSource` (crypto/rand) and the instance stops trying for a minute. A die is quantum only if its accepted word came from the pool; the roll is `quantum`, `csprng`, `pixels`, or `mixed`. Nothing refills the pool yet (the stream-triggered ANU refill is the next ej33.4 PR), so today every die is csprng.
 - Tests use `Scripted` (exact faces) and `Seeded` (PCG through the sampler).
 
 ## Tests

@@ -66,7 +66,7 @@ func TestRollIsStoredForItsOwner(t *testing.T) {
 		{"anonymous", anonymous, `{"expr":"1d6"}`, "", ""},
 	} {
 		h := &fakeHistory{}
-		s := &server{src: func() dice.Source { return &dice.Scripted{Faces: []int{4}} }, identify: tc.identify, history: h}
+		s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{4}} }, identify: tc.identify, history: h}
 		rec := serve(s, "POST", "/api/dice/roll", tc.body)
 		if rec.Code != 200 {
 			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body)
@@ -95,7 +95,7 @@ func TestRollIsStoredForItsOwner(t *testing.T) {
 }
 
 func TestRollNotShownWhenNotSaved(t *testing.T) {
-	s := &server{src: func() dice.Source { return &dice.Scripted{Faces: []int{4}} }, identify: as(auth.User, "u1"), history: &fakeHistory{err: errors.New("boom")}}
+	s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{4}} }, identify: as(auth.User, "u1"), history: &fakeHistory{err: errors.New("boom")}}
 	rec := serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
 	if rec.Code != 503 || strings.Contains(rec.Body.String(), "total") {
 		t.Errorf("%d %s", rec.Code, rec.Body)

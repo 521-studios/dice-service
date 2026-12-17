@@ -11,6 +11,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/api"
 	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/lambda"
@@ -61,7 +62,7 @@ func main() {
 	// limits when a real table needs more.
 	db := dynamodb.NewFromConfig(awsCfg)
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, authFromEnv(ctx), anon, &history.Store{DB: db, Table: table})
+	h, err := api.New(originVerify, authFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table))
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}

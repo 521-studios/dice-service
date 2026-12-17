@@ -25,7 +25,7 @@ func post(t *testing.T, body string, faces ...int) (int, map[string]any) {
 
 func postAs(t *testing.T, identify func(*http.Request, auth.Rules) (auth.Caller, error), body string, faces ...int) (int, map[string]any) {
 	t.Helper()
-	s := &server{src: func() dice.Source { return &dice.Scripted{Faces: faces} }, identify: identify}
+	s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: faces} }, identify: identify}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(body)))
 	var out map[string]any
@@ -120,7 +120,7 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"}, Auth{}, nil, nil)
+	h, err := New([]string{"secret"}, Auth{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestRollCallers(t *testing.T) {
 // The deployed handler with no issuers configured still rolls anonymously
 // and refuses any credential.
 func TestRollAuthWiring(t *testing.T) {
-	h, err := New([]string{"s"}, Auth{}, nil, nil)
+	h, err := New([]string{"s"}, Auth{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestRollThrottle(t *testing.T) {
 		{"throttle store down fails closed", anonymous, &fakeLimiter{err: errors.New("boom")}, 503, true},
 		{"signed-in rolls aren't IP-throttled", user, &fakeLimiter{}, 200, false},
 	} {
-		s := &server{src: func() dice.Source { return &dice.Scripted{Faces: []int{3}} }, identify: tc.identify, anon: tc.lim}
+		s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{3}} }, identify: tc.identify, anon: tc.lim}
 		req := httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6"}`))
 		req.Header.Set(ViewerIPHeader, "203.0.113.9")
 		rec := httptest.NewRecorder()
@@ -222,6 +222,40 @@ func TestRollThrottle(t *testing.T) {
 		}
 		if tc.code == 429 && rec.Header().Get("Retry-After") == "" {
 			t.Errorf("%s: no Retry-After", tc.name)
+		}
+	}
+}
+
+// quantumFake marks its first q dice as quantum, like entropy.Draw.
+type quantumFake struct {
+	dice.Scripted
+	q, n int
+	done bool
+}
+
+func (f *quantumFake) Roll(sides int) int { f.n++; return f.Scripted.Roll(sides) }
+func (f *quantumFake) Quantum() int       { return min(f.q, f.n) }
+func (f *quantumFake) Done()              { f.done = true }
+
+func TestQuantumLabel(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		q    int
+		want string
+	}{
+		{`{"expr":"2d6"}`, 2, "quantum"},
+		{`{"expr":"2d6"}`, 1, "mixed"},
+		{`{"expr":"2d6"}`, 0, "csprng"},
+		{`{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}]}`, 1, "mixed"},
+	} {
+		src := &quantumFake{Scripted: dice.Scripted{Faces: []int{3, 4}}, q: tc.q}
+		s := &server{src: func(context.Context) dice.Source { return src }, identify: as(auth.Anonymous, "")}
+		rec := httptest.NewRecorder()
+		s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(tc.body)))
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if rec.Code != 200 || out["source"] != tc.want || !src.done {
+			t.Errorf("%s with %d quantum: %d %v done=%v; want source %s and Done called", tc.body, tc.q, rec.Code, out, src.done, tc.want)
 		}
 	}
 }
