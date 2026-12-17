@@ -20,14 +20,15 @@ import (
 type Outcome int
 
 const (
+	// Unknown: lets-roll may have rolled it (a timeout or a 5xx), so the dice
+	// service records nothing rather than risk counting the face twice. The
+	// zero value, so a forgotten outcome never double-counts.
+	Unknown Outcome = iota
 	// Delivered: lets-roll rolled it, and counted it through the dice service.
-	Delivered Outcome = iota
+	Delivered
 	// NotSent: lets-roll certainly didn't roll it (it was never sent, or was
 	// refused before rolling), so the dice service keeps it itself.
 	NotSent
-	// Unknown: lets-roll may have rolled it (a timeout or a 5xx), so the dice
-	// service records nothing rather than risk counting the face twice.
-	Unknown
 )
 
 // Roll is lets-roll's POST /api/v1/games/:game_id/pixel_rolls body.
@@ -85,9 +86,9 @@ func (l LetsRoll) Forward(ctx context.Context, gameID string, r Roll) (Outcome, 
 	switch {
 	case res.StatusCode >= 200 && res.StatusCode < 300:
 		return Delivered, nil
-	// 4xx is refused before rolling. A 503 is lets-roll unavailable (or its
-	// auth-service check), also before rolling.
-	case res.StatusCode < 500 || res.StatusCode == http.StatusServiceUnavailable:
+	// 4xx is refused before rolling. Any 5xx may come after: lets-roll's
+	// CloudFront turns an origin 502 (a worker dying mid-roll) into a 503.
+	case res.StatusCode < 500:
 		return NotSent, fmt.Errorf("forward: lets-roll said %d", res.StatusCode)
 	default:
 		return Unknown, fmt.Errorf("forward: lets-roll said %d", res.StatusCode)
@@ -123,7 +124,7 @@ func (c ClientCredentials) Token(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("auth-service said %d", res.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil || out.AccessToken == "" {
-		return "", fmt.Errorf("auth-service token response: %v", err)
+		return "", fmt.Errorf("auth-service token response: no access_token (%v)", err)
 	}
 	return out.AccessToken, nil
 }

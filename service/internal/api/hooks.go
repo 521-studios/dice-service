@@ -194,6 +194,8 @@ type forwardResponse struct {
 func (s *server) forwardBound(w http.ResponseWriter, r *http.Request, owner, id string, sides int, p pixelsRoll, seen func()) bool {
 	d, err := s.devices.Get(r.Context(), owner, id)
 	switch {
+	case errors.Is(err, devices.ErrNotFound): // released since Owner: no binding
+		return false
 	case err != nil:
 		log.Printf("webhook: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})

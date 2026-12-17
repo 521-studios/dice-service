@@ -173,10 +173,14 @@ func fairnessDate(asked string, now time.Time) string {
 
 // letsRoll forwards bound Pixels to lets-roll when LETS_ROLL_URL and the
 // dice service's auth-service client (DICE_CLIENT_SECRET_ID: JSON
-// {client_id, client_secret}) are set. Without them, or if the secret can't
+// {client_id, client_secret}) are set; tokens come from SVC_OIDC_ISSUER
+// (default OIDC_ISSUER). Without them, or if the secret can't
 // be read, bound dice's rolls are kept here like unbound ones.
 func letsRoll(ctx context.Context, sm *secretsmanager.Client) api.Forwarder {
-	url, id, issuer := os.Getenv("LETS_ROLL_URL"), os.Getenv("DICE_CLIENT_SECRET_ID"), os.Getenv("OIDC_ISSUER")
+	url, id, issuer := os.Getenv("LETS_ROLL_URL"), os.Getenv("DICE_CLIENT_SECRET_ID"), os.Getenv("SVC_OIDC_ISSUER")
+	if issuer == "" { // service tokens' issuer (auth-service), as api.AuthFromEnv
+		issuer = os.Getenv("OIDC_ISSUER")
+	}
 	if url == "" || id == "" || issuer == "" {
 		return nil
 	}
@@ -188,7 +192,10 @@ func letsRoll(ctx context.Context, sm *secretsmanager.Client) api.Forwarder {
 	if err == nil {
 		err = json.Unmarshal([]byte(aws.ToString(sec.SecretString)), &c)
 	}
-	if err != nil || c.ClientID == "" || c.ClientSecret == "" {
+	if err == nil && (c.ClientID == "" || c.ClientSecret == "") {
+		err = errors.New("no client_id or client_secret")
+	}
+	if err != nil {
 		log.Printf("startup: dice client secret: %v; bound Pixels rolls stay here", err)
 		return nil
 	}

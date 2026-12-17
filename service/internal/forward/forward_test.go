@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,8 +21,8 @@ func TestForwardOutcomes(t *testing.T) {
 		want   Outcome
 	}{
 		{200, Delivered}, {201, Delivered},
-		{400, NotSent}, {401, NotSent}, {403, NotSent}, {404, NotSent}, {422, NotSent}, {503, NotSent},
-		{500, Unknown}, {502, Unknown}, {504, Unknown},
+		{400, NotSent}, {401, NotSent}, {403, NotSent}, {404, NotSent}, {422, NotSent},
+		{500, Unknown}, {502, Unknown}, {503, Unknown}, {504, Unknown},
 	} {
 		var got Roll
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +65,19 @@ func TestForwardFailures(t *testing.T) {
 	c := &http.Client{Timeout: 50 * time.Millisecond}
 	if out, err := (LetsRoll{URL: slow.URL, Client: c, Token: token}).Forward(ctx, "7", Roll{}); out != Unknown || err == nil {
 		t.Errorf("timeout: %v %v", out, err)
+	}
+}
+
+// A connection dropped after the request went out may follow lets-roll's roll.
+func TestForwardResetAfterSend(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		_ = conn.(*net.TCPConn).SetLinger(0)
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+	if out, err := (LetsRoll{URL: srv.URL, Client: srv.Client(), Token: token}).Forward(context.Background(), "7", Roll{}); out != Unknown || err == nil {
+		t.Errorf("reset after send: %v %v, want Unknown", out, err)
 	}
 }
 

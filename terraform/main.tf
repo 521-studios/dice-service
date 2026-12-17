@@ -140,7 +140,7 @@ data "aws_iam_policy_document" "lambda" {
     # The dice service's auth-service client, for lr:pixel-roll tokens (the
     # Pixels forward). auth-service's bin/register-client fixes the path.
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.dice_client_secret}-*"]
+    resources = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.dice_client_secret}-??????"]
   }
 }
 

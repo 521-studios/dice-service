@@ -386,7 +386,7 @@ paths:
         Takes the app's roll JSON. A Pixel you haven't registered is registered to you on its first roll (named pixelName).
         The roll is the die alone, kept in your history with via pixels-app, and counted as self-reported by a third-party app (pixels-api).
         A die bound to a Let's Roll game is sent there instead, and Let's Roll rolls and keeps it: the answer is {"forwarded":"lets-roll"},
-        or a 202 {"forwarded":"unknown"} if Let's Roll may have taken it (it isn't kept here then, so it's never counted twice).
+        or a 202 {"forwarded":"unknown"} if Let's Roll may have taken it (a timeout or any 5xx) (it isn't kept here then, so it's never counted twice).
         If Let's Roll certainly didn't take it, it's kept here as an unbound die's roll is.
       security: [{}]
       requestBody:

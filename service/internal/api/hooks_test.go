@@ -148,6 +148,7 @@ func TestPixelsForward(t *testing.T) {
 		{"bound elsewhere", pixelsBody, devs(&devices.Binding{App: "eb", GameID: "7"}), &fakeForwarder{}, 200, false, true},
 		{"no forwarder", pixelsBody, devs(bound), nil, 200, false, true},
 		{"wrong size", `{"pixelId":12345678,"faceValue":3,"dieType":"d6"}`, devs(bound), &fakeForwarder{}, 400, false, false},
+		{"released since the claim check", pixelsBody, &claimingDevices{claimed: map[string]string{"12345678": "alice"}, sides: map[string]int{"12345678": 20}, getErr: devices.ErrNotFound}, &fakeForwarder{}, 200, false, true},
 		{"registry down", pixelsBody, &claimingDevices{claimed: map[string]string{"12345678": "alice"}, sides: map[string]int{"12345678": 20}, getErr: errors.New("boom")}, &fakeForwarder{}, 500, false, false},
 	} {
 		h, fr := &fakeHistory{}, &fakeRecorder{}
