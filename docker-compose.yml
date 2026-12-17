@@ -1,0 +1,17 @@
+services:
+  dice-service:
+    build:
+      context: .
+      dockerfile: service/Dockerfile.dev
+    volumes:
+      - ./service:/app
+      - ${HOME}/.aws:/root/.aws:ro
+    environment:
+      ENV: staging # PAT/service audiences dice-staging-*
+      OIDC_ISSUER: https://auth.staging.521studios.com
+      USER_AUDIENCES: encounter-builder-web-staging,party-treasure-web-staging
+      # TABLE: dice-service-staging # uncomment to keep signed-in history in staging
+      AWS_PROFILE: 521-Staging-Admin
+      AWS_REGION: us-east-2
+    ports:
+      - "8094:8094"

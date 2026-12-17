@@ -4,6 +4,7 @@ The 521 dice roller as a service: anyone rolls, every app calls it, and fairness
 
 ## Layout
 ```
+service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no pool or ANU); `docker compose up` runs it under air
 service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served)
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
