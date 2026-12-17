@@ -94,8 +94,13 @@ func authFromEnv(ctx context.Context) api.Auth {
 			users = append(users, a)
 		}
 	}
+	id := auth.Identifier{Users: verifier(issuer)}
+	id.Services = id.Users // same issuer: one discovery and JWKS cache, not two
+	if svcIssuer != issuer {
+		id.Services = verifier(svcIssuer)
+	}
 	return api.Auth{
-		Identifier: auth.Identifier{Users: verifier(issuer), Services: verifier(svcIssuer)},
+		Identifier: id,
 		RollRules: auth.Rules{
 			UserAudiences:   users,
 			ServiceAudience: "dice-" + env + "-svc",
