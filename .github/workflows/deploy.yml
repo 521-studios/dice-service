@@ -1,14 +1,20 @@
 name: Deploy
 
-# Guarded continuous delivery, staging only for now: applies on merge to main
-# and refuses a plan that deletes/replaces a resource (e.g. the DynamoDB
-# table) unless dispatched with confirm_destroy=true. Production is added when
-# Devon approves it, as a manual dispatch.
+# Guarded continuous delivery: staging auto-applies on merge to main;
+# production is manual dispatch (inputs mirror auth-service), but its job is
+# not wired until Devon approves prod infra. Refuses a plan that
+# deletes/replaces a resource (e.g. the DynamoDB table) unless dispatched with
+# confirm_destroy=true.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
+      environment:
+        description: "Environment to deploy"
+        required: true
+        type: choice
+        options: [staging, production]
       confirm_destroy:
         description: "Allow the apply to DESTROY/REPLACE resources (review the plan first)"
         required: false
@@ -27,7 +33,7 @@ jobs:
   deploy-staging:
     name: Deploy — staging
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event.inputs.environment == 'staging')
     concurrency:
       group: deploy-staging
       cancel-in-progress: false
@@ -89,3 +95,14 @@ jobs:
           aws lambda update-function-code --function-name "$FUNCTION" \
             --zip-file fileb://../function.zip --architectures arm64
           aws lambda wait function-updated --function-name "$FUNCTION"
+
+  # Fails loudly so a production dispatch doesn't look like a no-op success.
+  # Replace with the real job (mirror auth-service) once Devon approves prod.
+  deploy-production:
+    name: Deploy — production (not wired)
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event.inputs.environment == 'production'
+    steps:
+      - run: |
+          echo "::error::dice-service production deploy is not wired yet (awaiting Devon's prod-infra approval)"
+          exit 1
