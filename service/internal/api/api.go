@@ -13,6 +13,7 @@ import (
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/521studios/dice-service/internal/entropy"
+	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
 )
 
@@ -27,7 +28,7 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // whitespace; empty values are ignored; at least one must be set. Auth's
 // zero value takes anonymous rolls only. A nil anon doesn't throttle. A nil
 // pool rolls every die from crypto/rand.
-func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.Pool) (http.Handler, error) {
+func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder) (http.Handler, error) {
 	if pool == nil {
 		pool = entropy.NewPool(nil, "")
 	}
@@ -40,10 +41,10 @@ func New(originVerify []string, a Auth, anon Limiter, h History, pool *entropy.P
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	return requireOrigin(accepted, newServer(a, anon, h, pool).routes()), nil
+	return requireOrigin(accepted, newServer(a, anon, h, pool, fair).routes()), nil
 }
 
-func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool) *server {
+func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool, fair Recorder) *server {
 	return &server{
 		src:          func(ctx context.Context) dice.Source { return pool.Draw(ctx) },
 		identify:     a.Identify,
@@ -51,6 +52,7 @@ func newServer(a Auth, anon Limiter, h History, pool *entropy.Pool) *server {
 		historyRules: a.HistoryRules,
 		anon:         anon,
 		history:      h,
+		fair:         fair,
 	}
 }
 
@@ -72,6 +74,12 @@ type History interface {
 	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
 }
 
+// Recorder counts every rolled die for fairness tracking; fairness.Recorder
+// is one. Nil records nothing.
+type Recorder interface {
+	Record(ctx context.Context, dice []fairness.Die) error
+}
+
 // Auth says whose tokens the service accepts. RollRules carries the PAT
 // scope for rolling (dice.write), HistoryRules the one for reading
 // (dice.read).
@@ -90,6 +98,7 @@ type server struct {
 	historyRules auth.Rules
 	anon         Limiter
 	history      History
+	fair         Recorder
 }
 
 // caller identifies the request's caller, or writes the refusal: a 401 for a

@@ -1,0 +1,122 @@
+package fairness
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+type fakeDB struct {
+	updates []*dynamodb.UpdateItemInput
+	puts    []*dynamodb.PutItemInput
+	err     error
+}
+
+func (f *fakeDB) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+	f.updates = append(f.updates, in)
+	return &dynamodb.UpdateItemOutput{}, f.err
+}
+
+func (f *fakeDB) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	f.puts = append(f.puts, in)
+	return &dynamodb.PutItemOutput{}, f.err
+}
+
+func s(av types.AttributeValue) string {
+	switch v := av.(type) {
+	case *types.AttributeValueMemberS:
+		return v.Value
+	case *types.AttributeValueMemberN:
+		return v.Value
+	}
+	return "?"
+}
+
+func newAt(db DB, at *time.Time) *Recorder {
+	r := New(db, "t", "inst")
+	r.now = func() time.Time { return *at }
+	<-r.seq
+	r.seq <- &batches{faces: map[string][]uint16{}, flushed: *at}
+	return r
+}
+
+func TestCounts(t *testing.T) {
+	at := time.Date(2026, 12, 17, 23, 0, 0, 0, time.UTC)
+	db := &fakeDB{}
+	r := newAt(db, &at)
+	if err := r.Record(context.Background(), []Die{{20, 17, Quantum}, {20, 17, Quantum}, {20, 3, Quantum}, {6, 2, CSPRNG}}); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*dynamodb.UpdateItemInput{}
+	for _, u := range db.updates {
+		got[s(u.Key["pk"])+" "+s(u.Key["sk"])] = u
+	}
+	d20 := got["STATS#d20#quantum DAY#2026-12-17"]
+	d6 := got["STATS#d6#csprng DAY#2026-12-17"]
+	if len(db.updates) != 2 || d20 == nil || d6 == nil {
+		t.Fatalf("updates: %v", got)
+	}
+	if aws.ToString(d20.UpdateExpression) != "ADD n :n, f3 :f3, f17 :f17" ||
+		s(d20.ExpressionAttributeValues[":n"]) != "3" || s(d20.ExpressionAttributeValues[":f17"]) != "2" || s(d20.ExpressionAttributeValues[":f3"]) != "1" {
+		t.Errorf("d20 update: %s %v", aws.ToString(d20.UpdateExpression), d20.ExpressionAttributeValues)
+	}
+	if len(db.puts) != 0 {
+		t.Errorf("flushed early: %d puts", len(db.puts))
+	}
+}
+
+func TestSequenceFlush(t *testing.T) {
+	at := time.Date(2026, 12, 17, 23, 0, 0, 0, time.UTC)
+	db := &fakeDB{}
+	r := newAt(db, &at)
+	ctx := context.Background()
+	_ = r.Record(ctx, []Die{{6, 5, Quantum}, {6, 1, Quantum}})
+	at = at.Add(30 * time.Second)
+	_ = r.Record(ctx, []Die{{6, 6, Quantum}})
+	if len(db.puts) != 0 {
+		t.Fatalf("flushed within the minute: %d", len(db.puts))
+	}
+	at = at.Add(31 * time.Second) // 61s since the last flush
+	_ = r.Record(ctx, []Die{{6, 2, Quantum}})
+	if len(db.puts) != 1 {
+		t.Fatalf("puts after a minute: %d", len(db.puts))
+	}
+	it := db.puts[0].Item
+	b := it["b"].(*types.AttributeValueMemberB).Value
+	var faces []int
+	for i := 0; i < len(b); i += 2 {
+		faces = append(faces, int(binary.BigEndian.Uint16(b[i:])))
+	}
+	if s(it["pk"]) != "SEQ#d6#quantum#2026-12-17" || s(it["sk"]) != "inst#000000" || len(faces) != 4 ||
+		faces[0] != 5 || faces[1] != 1 || faces[2] != 6 || faces[3] != 2 {
+		t.Errorf("batch %s %s %v", s(it["pk"]), s(it["sk"]), faces)
+	}
+	if want := strconv.FormatInt(at.Add(SeqRetention).Unix(), 10); s(it["ttl"]) != want {
+		t.Errorf("ttl %s, want %s", s(it["ttl"]), want)
+	}
+
+	// 4096 faces flush at once, as the instance's next batch.
+	many := make([]Die, batchFaces)
+	for i := range many {
+		many[i] = Die{4, i%4 + 1, CSPRNG}
+	}
+	_ = r.Record(ctx, many)
+	if len(db.puts) != 2 || s(db.puts[1].Item["sk"]) != "inst#000001" {
+		t.Errorf("4096 faces: %d puts", len(db.puts))
+	}
+}
+
+func TestCountError(t *testing.T) {
+	at := time.Now()
+	db := &fakeDB{err: errors.New("throttled")}
+	if err := newAt(db, &at).Record(context.Background(), []Die{{6, 1, CSPRNG}}); err == nil {
+		t.Error("a failed count must be an error")
+	}
+}

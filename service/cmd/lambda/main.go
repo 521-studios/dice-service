@@ -14,6 +14,7 @@ import (
 
 	"github.com/521studios/dice-service/internal/api"
 	"github.com/521studios/dice-service/internal/entropy"
+	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/521studios/dice-service/internal/throttle"
 	"github.com/aws/aws-lambda-go/events"
@@ -24,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/awslabs/aws-lambda-go-api-proxy/httpadapter"
+	"github.com/oklog/ulid/v2"
 )
 
 func main() {
@@ -66,7 +68,7 @@ func main() {
 	// limits when a real table needs more.
 	db := dynamodb.NewFromConfig(awsCfg)
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table))
+	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()))
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
