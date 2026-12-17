@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/oklog/ulid/v2"
 )
@@ -19,6 +20,9 @@ type rollRequest struct {
 	Label      string           `json:"label"`
 	Structured *dice.Structured `json:"structured"`
 	Physical   []dice.Physical  `json:"physical"`
+	// OnBehalfOf is the user a service caller rolls for. Only a service
+	// token may set it: the dice:roll registration is the trust boundary.
+	OnBehalfOf string `json:"on_behalf_of"`
 }
 
 type exprResponse struct {
@@ -72,6 +76,12 @@ func sourceLabel(rng, physical int) string {
 }
 
 func (s *server) roll(w http.ResponseWriter, r *http.Request) {
+	// A bad credential is a 401 even with a bad body: never answer as anonymous.
+	caller, err := s.identify(r)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: err.Error()})
+		return
+	}
 	var req rollRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the body must be a JSON roll request: " + err.Error()})
@@ -79,6 +89,10 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	}
 	if (req.Expr == "") == (req.Structured == nil) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "send exactly one of expr or structured"})
+		return
+	}
+	if req.OnBehalfOf != "" && caller.Kind != auth.Service {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "on_behalf_of needs a service token"})
 		return
 	}
 	st := req.Structured

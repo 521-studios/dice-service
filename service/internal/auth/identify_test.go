@@ -13,6 +13,7 @@ func TestIdentify(t *testing.T) {
 	tp := newTestProvider(t)
 	defer tp.close()
 	v := tp.verifier(t)
+	id := Identifier{Users: v, Services: v}
 	rules := Rules{
 		UserAudiences:   []string{"lets-roll-web", "encounter-builder-web"},
 		PATAudience:     "dice-test-api",
@@ -56,7 +57,7 @@ func TestIdentify(t *testing.T) {
 		for k, val := range tc.headers {
 			r.Header.Set(k, val)
 		}
-		c, err := v.Identify(r, rules)
+		c, err := id.Identify(r, rules)
 		switch {
 		case tc.kind == "" && !errors.Is(err, ErrUnauthorized):
 			t.Errorf("%s: got %+v, %v; want refused", tc.name, c, err)
@@ -77,13 +78,13 @@ func TestIdentify(t *testing.T) {
 	} {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header.Set(h[0], h[1])
-		if _, err := v.Identify(r, off); !errors.Is(err, ErrUnauthorized) {
+		if _, err := id.Identify(r, off); !errors.Is(err, ErrUnauthorized) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 
 	// No issuer configured: anonymous still works, any credential is refused.
-	var none *Verifier
+	none := Identifier{}
 	if c, err := none.Identify(httptest.NewRequest("POST", "/", nil), rules); err != nil || c.Kind != Anonymous {
 		t.Errorf("nil verifier, anonymous: %+v %v", c, err)
 	}
@@ -91,5 +92,40 @@ func TestIdentify(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+spa)
 	if _, err := none.Identify(r, rules); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("nil verifier, token: %v", err)
+	}
+	r = httptest.NewRequest("POST", "/", nil)
+	r.Header.Set(ServiceTokenHeader, svc)
+	if _, err := none.Identify(r, rules); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("nil verifier, service token: %v", err)
+	}
+}
+
+// Users and services can trust different issuers: each token is checked
+// only against its own kind's issuer.
+func TestIdentifySplitIssuers(t *testing.T) {
+	users, svcs := newTestProvider(t), newTestProvider(t)
+	defer users.close()
+	defer svcs.close()
+	id := Identifier{Users: users.verifier(t), Services: svcs.verifier(t)}
+	rules := Rules{UserAudiences: []string{"lets-roll-web"}, ServiceAudience: "dice-test-svc", ServiceScope: "dice:roll"}
+	mint := func(tp *testProvider, aud, scope string) string {
+		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			return b.Audience([]string{aud}).Claim("scope", scope).Expiration(time.Now().Add(time.Minute))
+		})
+	}
+	for _, tc := range []struct {
+		name, header, tok string
+		ok                bool
+	}{
+		{"user from the user issuer", "Authorization", "Bearer " + mint(users, "lets-roll-web", ""), true},
+		{"service from the service issuer", ServiceTokenHeader, mint(svcs, "dice-test-svc", "dice:roll"), true},
+		{"user from the service issuer", "Authorization", "Bearer " + mint(svcs, "lets-roll-web", ""), false},
+		{"service from the user issuer", ServiceTokenHeader, mint(users, "dice-test-svc", "dice:roll"), false},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set(tc.header, tc.tok)
+		if _, err := id.Identify(r, rules); (err == nil) != tc.ok {
+			t.Errorf("%s: err %v, want ok=%v", tc.name, err, tc.ok)
+		}
 	}
 }

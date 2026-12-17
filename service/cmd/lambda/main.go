@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/521studios/dice-service/internal/api"
+	"github.com/521studios/dice-service/internal/auth"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -49,9 +50,47 @@ func main() {
 			originVerify = append(originVerify, *sec.SecretString)
 		}
 	}
-	h, err := api.New(originVerify)
+	h, err := api.New(originVerify, authFromEnv(ctx))
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
 	lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
+}
+
+// authFromEnv builds the token rules. OIDC_ISSUER signs SPA tokens and
+// SVC_OIDC_ISSUER (default OIDC_ISSUER) signs service tokens: they differ in
+// production until the auth cut-over. USER_AUDIENCES lists the 521 SPA client
+// ids. PATs stay off until epic 8l2c defines them. With no issuer, only
+// anonymous rolls are accepted.
+func authFromEnv(ctx context.Context) api.Auth {
+	env := os.Getenv("ENV")
+	issuer := os.Getenv("OIDC_ISSUER")
+	svcIssuer := os.Getenv("SVC_OIDC_ISSUER")
+	if svcIssuer == "" {
+		svcIssuer = issuer
+	}
+	verifier := func(iss string) *auth.Verifier {
+		if iss == "" {
+			return nil
+		}
+		v, err := auth.NewVerifier(ctx, auth.Config{Issuer: iss})
+		if err != nil {
+			log.Fatalf("startup: verifier for %s: %v", iss, err)
+		}
+		return v
+	}
+	var users []string
+	for _, a := range strings.Split(os.Getenv("USER_AUDIENCES"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			users = append(users, a)
+		}
+	}
+	return api.Auth{
+		Identifier: auth.Identifier{Users: verifier(issuer), Services: verifier(svcIssuer)},
+		RollRules: auth.Rules{
+			UserAudiences:   users,
+			ServiceAudience: "dice-" + env + "-svc",
+			ServiceScope:    "dice:roll",
+		},
+	}
 }

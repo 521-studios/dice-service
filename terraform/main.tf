@@ -150,6 +150,9 @@ resource "aws_lambda_function" "api" {
       ENV                     = var.env
       TABLE                   = aws_dynamodb_table.dice.name
       ORIGIN_VERIFY_SECRET_ID = aws_secretsmanager_secret.origin_verify.arn
+      OIDC_ISSUER             = var.oidc_issuer
+      SVC_OIDC_ISSUER         = var.svc_oidc_issuer
+      USER_AUDIENCES          = join(",", var.user_audiences)
     }
   }
 

@@ -36,15 +36,23 @@ type Rules struct {
 	ServiceScope    string   // dice:roll
 }
 
+// Identifier holds the verifiers Identify checks tokens with. Users and
+// services can have different issuers (until the auth cut-over, production
+// SPAs sign in at lets-roll while service tokens come from auth-service). A
+// nil verifier refuses that kind of credential.
+type Identifier struct {
+	Users    *Verifier // SPA and PAT tokens
+	Services *Verifier // client-credentials tokens
+}
+
 // ErrUnauthorized wraps every reason a presented credential was refused.
 var ErrUnauthorized = errors.New("unauthorized")
 
 // Identify reads at most one credential: a service token in X-Service-Token,
 // or a user or PAT token in Authorization: Bearer or X-Access-Token. No
 // credential is Anonymous. A credential that fails to verify is an error,
-// never a silent fall back to Anonymous. v may be nil when no issuer is
-// configured, in which case any credential is refused.
-func (v *Verifier) Identify(r *http.Request, rules Rules) (Caller, error) {
+// never a silent fall back to Anonymous.
+func (id Identifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 	svc := strings.TrimSpace(r.Header.Get(ServiceTokenHeader))
 	user := bearerToken(r)
 	switch {
@@ -52,12 +60,12 @@ func (v *Verifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 		return Caller{Kind: Anonymous}, nil
 	case svc != "" && user != "":
 		return Caller{}, fmt.Errorf("%w: send one credential, not a service token and a user token", ErrUnauthorized)
-	case v == nil:
-		return Caller{}, fmt.Errorf("%w: sign-in isn't configured here", ErrUnauthorized)
 	case svc != "":
-		return v.identifyService(r, svc, rules)
+		return id.identifyService(r, svc, rules)
+	case id.Users == nil:
+		return Caller{}, fmt.Errorf("%w: sign-in isn't configured here", ErrUnauthorized)
 	}
-	tok, err := v.verify(r.Context(), user, "")
+	tok, err := id.Users.verify(r.Context(), user, "")
 	if err != nil {
 		return Caller{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}
@@ -76,11 +84,11 @@ func (v *Verifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 	return Caller{}, fmt.Errorf("%w: token audience %v isn't accepted here", ErrUnauthorized, aud)
 }
 
-func (v *Verifier) identifyService(r *http.Request, raw string, rules Rules) (Caller, error) {
-	if rules.ServiceAudience == "" {
+func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (Caller, error) {
+	if rules.ServiceAudience == "" || id.Services == nil {
 		return Caller{}, fmt.Errorf("%w: service tokens aren't accepted here", ErrUnauthorized)
 	}
-	tok, err := v.verify(r.Context(), raw, rules.ServiceAudience)
+	tok, err := id.Services.verify(r.Context(), raw, rules.ServiceAudience)
 	switch {
 	case err != nil:
 	case tok.Expiration().IsZero(): // jwx accepts a token with no exp

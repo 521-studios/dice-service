@@ -2,16 +2,26 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
 )
 
+func anonymous(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: auth.Anonymous}, nil }
+
 func post(t *testing.T, body string, faces ...int) (int, map[string]any) {
 	t.Helper()
-	s := &server{src: func() dice.Source { return &dice.Scripted{Faces: faces} }}
+	return postAs(t, anonymous, body, faces...)
+}
+
+func postAs(t *testing.T, identify func(*http.Request) (auth.Caller, error), body string, faces ...int) (int, map[string]any) {
+	t.Helper()
+	s := &server{src: func() dice.Source { return &dice.Scripted{Faces: faces} }, identify: identify}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(body)))
 	var out map[string]any
@@ -106,11 +116,64 @@ func TestRollErrors(t *testing.T) {
 }
 
 func TestRollIsBehindTheGate(t *testing.T) {
-	h, err := New([]string{"secret"})
+	h, err := New([]string{"secret"}, Auth{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rec := do(t, h, "POST", "/api/dice/roll", ""); rec.Code != 403 {
 		t.Errorf("no origin header: %d", rec.Code)
+	}
+}
+
+func TestRollCallers(t *testing.T) {
+	as := func(k auth.CallerKind) func(*http.Request) (auth.Caller, error) {
+		return func(*http.Request) (auth.Caller, error) { return auth.Caller{Kind: k, Sub: "x"}, nil }
+	}
+	refused := func(*http.Request) (auth.Caller, error) {
+		return auth.Caller{}, fmt.Errorf("%w: bad token", auth.ErrUnauthorized)
+	}
+	obo := `{"expr":"1d6","on_behalf_of":"user-7"}`
+	for _, tc := range []struct {
+		name     string
+		identify func(*http.Request) (auth.Caller, error)
+		body     string
+		code     int
+		msg      string
+	}{
+		{"bad credential is a 401, even with a bad body", refused, `not json`, 401, "bad token"},
+		{"service may roll on a user's behalf", as(auth.Service), obo, 200, ""},
+		{"anonymous may not", as(auth.Anonymous), obo, 400, "on_behalf_of needs a service token"},
+		{"a user may not", as(auth.User), obo, 400, "on_behalf_of needs a service token"},
+		{"a PAT may not", as(auth.PAT), obo, 400, "on_behalf_of needs a service token"},
+		{"a user rolls for themself", as(auth.User), `{"expr":"1d6"}`, 200, ""},
+	} {
+		code, out := postAs(t, tc.identify, tc.body, 3)
+		if msg, _ := out["error"].(string); code != tc.code || !strings.Contains(msg, tc.msg) {
+			t.Errorf("%s: %d %v", tc.name, code, out)
+		}
+	}
+}
+
+// The deployed handler with no issuers configured still rolls anonymously
+// and refuses any credential.
+func TestRollAuthWiring(t *testing.T) {
+	h, err := New([]string{"s"}, Auth{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		header string
+		code   int
+	}{{"", 200}, {"Bearer nope", 401}} {
+		req := httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(`{"expr":"1d6"}`))
+		req.Header.Set(OriginVerifyHeader, "s")
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("Authorization %q: %d, want %d", tc.header, rec.Code, tc.code)
+		}
 	}
 }

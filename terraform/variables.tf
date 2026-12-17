@@ -20,3 +20,21 @@ variable "reserved_concurrency" {
   type        = number
   default     = 10
 }
+
+variable "oidc_issuer" {
+  description = "Issuer of 521 SPA sign-in tokens (empty: anonymous rolls only)"
+  type        = string
+  default     = ""
+}
+
+variable "svc_oidc_issuer" {
+  description = "Issuer of service tokens (empty: same as oidc_issuer)"
+  type        = string
+  default     = ""
+}
+
+variable "user_audiences" {
+  description = "521 SPA client ids whose sign-in tokens may roll"
+  type        = list(string)
+  default     = []
+}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/dice"
 )
 
@@ -18,8 +19,9 @@ const OriginVerifyHeader = "X-Origin-Verify"
 // New returns the deployed handler behind the origin gate. originVerify holds
 // every accepted value: the secret's AWSCURRENT and, during a rotation, its
 // AWSPREVIOUS. Values are trimmed, since a header can't carry surrounding
-// whitespace; empty values are ignored; at least one must be set.
-func New(originVerify []string) (http.Handler, error) {
+// whitespace; empty values are ignored; at least one must be set. Auth's
+// zero value takes anonymous rolls only.
+func New(originVerify []string, a Auth) (http.Handler, error) {
 	var accepted [][]byte
 	for _, v := range originVerify {
 		if v = strings.TrimSpace(v); v != "" {
@@ -29,14 +31,25 @@ func New(originVerify []string) (http.Handler, error) {
 	if len(accepted) == 0 {
 		return nil, errors.New("origin-verify secret is empty")
 	}
-	s := &server{src: func() dice.Source { return dice.CryptoSource }}
+	s := &server{
+		src:      func() dice.Source { return dice.CryptoSource },
+		identify: func(r *http.Request) (auth.Caller, error) { return a.Identify(r, a.RollRules) },
+	}
 	return requireOrigin(accepted, s.routes()), nil
 }
 
-// server holds what the handlers share. src is a func so tests can script
-// faces per request.
+// Auth says whose tokens the service accepts. RollRules has the PAT scope
+// for rolling (dice.write).
+type Auth struct {
+	auth.Identifier
+	RollRules auth.Rules
+}
+
+// server holds what the handlers share. src and identify are funcs so tests
+// can script faces and callers per request.
 type server struct {
-	src func() dice.Source
+	src      func() dice.Source
+	identify func(*http.Request) (auth.Caller, error)
 }
 
 func (s *server) routes() http.Handler {

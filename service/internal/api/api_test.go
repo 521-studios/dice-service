@@ -18,7 +18,7 @@ func do(t *testing.T, h http.Handler, method, path, verify string) *httptest.Res
 }
 
 func TestOriginGate(t *testing.T) {
-	h, err := New([]string{"current", "", "previous"})
+	h, err := New([]string{"current", "", "previous"}, Auth{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,14 +45,14 @@ func TestOriginGate(t *testing.T) {
 
 func TestNewRefusesEmptySecret(t *testing.T) {
 	for _, in := range [][]string{nil, {""}, {"", ""}} {
-		if _, err := New(in); err == nil {
+		if _, err := New(in, Auth{}); err == nil {
 			t.Errorf("New(%q) accepted an empty secret", in)
 		}
 	}
 }
 
 func TestHealthz(t *testing.T) {
-	h, _ := New([]string{"s"})
+	h, _ := New([]string{"s"}, Auth{})
 	rec := do(t, h, "GET", "/api/dice/healthz", "s")
 	if rec.Code != 200 || rec.Body.String() != `{"ok":true}` || rec.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("%d %q %q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))

@@ -39,6 +39,8 @@ jobs:
       cancel-in-progress: false
     env:
       TF_STATE_BUCKET: 521studios-infra-tfstate-242288027927
+      OIDC_ISSUER: https://auth.staging.521studios.com
+      USER_AUDIENCES: '["encounter-builder-web-staging","party-treasure-web-staging"]'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v5
@@ -67,7 +69,7 @@ jobs:
             -backend-config="key=dice-service/staging/terraform.tfstate"
       - name: Terraform Plan
         working-directory: terraform
-        run: tofu plan -input=false -no-color -out=tfplan -var="env=staging"
+        run: tofu plan -input=false -no-color -out=tfplan -var="env=staging" -var="oidc_issuer=${OIDC_ISSUER}" -var="user_audiences=${USER_AUDIENCES}"
       - name: Guard against unreviewed destroys
         working-directory: terraform
         run: |
