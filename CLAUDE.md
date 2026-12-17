@@ -66,7 +66,16 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 - Tests use `Scripted` (exact faces) and `Seeded` (PCG through the sampler).
 
 ## Tests
-`cd service && go test ./...` runs everything in about 3 s, including the 10⁶-roll seeded battery; `-short` skips the battery. Fuzz with `go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s`. ares is shared: keep fuzz runs short.
+`cd service && go test ./...` runs everything in about 3 s, including the 10⁶-roll seeded battery; `-short` skips the battery. Fuzz with `go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s`.
+
+ares is shared and runs production containers; unthrottled test runs overloaded it on 2026-12-17. On ares every Go build or test, including reviewers', runs as:
+```
+GOFLAGS=-p=4 GOMAXPROCS=4 nice -n 19 ionice -c3 go test -p 4 -parallel 4 ./internal/<pkg>
+```
+- Check `cat /proc/pressure/memory` first, and wait if `full avg10` is above 5.
+- Don't run test rounds back to back.
+- Review-loop reviewers that run tests or mutations go one at a time.
+- Keep fuzz runs short.
 
 ## Conventions
 - `gofmt` clean (CI + pre-commit gate); `go vet` clean; tests via `go test`.
