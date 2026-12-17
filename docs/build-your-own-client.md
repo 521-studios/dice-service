@@ -34,8 +34,8 @@ Notation is DiceBag's, with dice up to d1000:
 |---|---|---|
 | 400 | Bad notation or request. `pos` is the character offset of the problem, and `formula` is the section index for a structured roll. | Show the `error` to the user, with the position marked. |
 | 401 | You sent a credential and it was refused (expired, wrong audience). We never fall back to anonymous. | Get a fresh token, or send none. |
-| 429 | Over the anonymous limit: 300 rolls per 5 minutes per address. | Wait for `Retry-After`, or sign in. |
-| 503 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept). | Retry; keep your token. |
+| 429 | Over the anonymous limit: 300 rolls per 5 minutes per address, or the limit couldn't be checked just now. | Wait for `Retry-After`, or sign in. |
+| 500 | Try again: sign-in is briefly unavailable, or a signed-in roll couldn't be saved (no result was returned and nothing was kept), or the fairness data couldn't be read. | Retry; keep your token. |
 
 ## Signed-in rolls and history
 

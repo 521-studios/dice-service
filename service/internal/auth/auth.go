@@ -166,7 +166,7 @@ func discoverJWKS(ctx context.Context, client *http.Client, issuer string) (stri
 }
 
 // ErrUnavailable means the issuer's keys couldn't be fetched: the credential
-// wasn't judged, so it's a 503 to retry, not a 401.
+// wasn't judged, so it's a 500 to retry, not a 401.
 var ErrUnavailable = errors.New("sign-in is unavailable")
 
 // verify parses and validates a raw token: signature (against the current

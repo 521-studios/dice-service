@@ -138,7 +138,7 @@ func TestIdentifySplitIssuers(t *testing.T) {
 }
 
 // An issuer that can't be reached isn't a verdict on the credential: it's
-// ErrUnavailable (a 503), never ErrUnauthorized, for both kinds of token.
+// ErrUnavailable (a 500), never ErrUnauthorized, for both kinds of token.
 func TestIdentifyIssuerDown(t *testing.T) {
 	tp := newTestProvider(t)
 	defer tp.close()

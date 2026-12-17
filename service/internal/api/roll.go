@@ -112,9 +112,12 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if caller.Kind == auth.Anonymous && s.anon != nil {
 		ok, err := s.anon.Allow(r.Context(), r.Header.Get(ViewerIPHeader))
 		switch {
-		case err != nil: // fail closed, as auth-service's throttle does
+		// Fail closed, as auth-service's throttle does. Never 503: lets-roll's
+		// CloudFront turns 502/503/504 into its HTML maintenance page.
+		case err != nil:
 			log.Printf("roll: throttle: %v", err)
-			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+			w.Header().Set("Retry-After", "60")
+			writeJSON(w, http.StatusTooManyRequests, errorResponse{Error: "try again shortly"})
 			return
 		case !ok:
 			w.Header().Set("Retry-After", "60")
@@ -190,7 +193,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		rec := history.Record{RollID: id, At: time.Now().UTC(), Via: via, Result: body}
 		if err := s.history.Put(r.Context(), owner, rec); err != nil {
 			log.Printf("roll: %v", err)
-			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "the roll couldn't be saved to your history, so it wasn't kept; try again"})
+			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "the roll couldn't be saved to your history, so it wasn't kept; try again"})
 			return
 		}
 	}

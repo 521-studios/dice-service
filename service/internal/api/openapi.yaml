@@ -171,7 +171,7 @@ paths:
           description: Too many anonymous rolls from this address (300 per 5 minutes). Sign in, or wait.
           headers: {Retry-After: {schema: {type: integer}}}
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
-        "503": {description: Try again. Sign-in is briefly unavailable, or a signed-in roll couldn't be saved (its result is not returned)., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again. Sign-in is briefly unavailable, or a signed-in roll couldn't be saved (its result is not returned)., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/rolls:
     get:
       summary: Your roll history, newest first (90 days)
@@ -202,7 +202,7 @@ paths:
         "400": {description: Bad limit or before, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.read, or a service token (they can't read history)", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
-        "503": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Sign-in is briefly unavailable; retry with the same token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:
       summary: The newest fairness snapshot (all dice and sources)
@@ -213,7 +213,7 @@ paths:
       responses:
         "200": {description: The snapshot, content: {application/json: {schema: {$ref: "#/components/schemas/FairnessSnapshot"}}}}
         "404": {description: No snapshot has been written yet, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness/history:
     get:
       summary: Daily cumulative fairness results, oldest first
@@ -248,7 +248,7 @@ paths:
                         fair_within_pct: {type: [number, "null"]}
         "400": {description: Bad from, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "404": {description: No history has been written yet, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness/export/{date}/{file}:
     get:
       summary: A raw export file (redirects to a signed download link)
@@ -263,7 +263,7 @@ paths:
       responses:
         "302": {description: The signed link is in Location}
         "404": {description: Not an export name, or not published here, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness/{die}:
     get:
       summary: The newest snapshot's results for one die size
@@ -274,7 +274,7 @@ paths:
       responses:
         "200": {description: The matching entries, content: {application/json: {schema: {$ref: "#/components/schemas/FairnessSnapshot"}}}}
         "404": {description: No snapshot yet, or none for that die and source, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-        "503": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/openapi.yaml:
     get:
       summary: This document

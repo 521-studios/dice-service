@@ -68,14 +68,14 @@ func (s *server) fairnessExport(w http.ResponseWriter, r *http.Request) {
 	u, err := s.fairStats.URL(r.Context(), "export/"+date+"/"+file)
 	if err != nil {
 		log.Printf("fairness: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, u, http.StatusFound)
 }
 
-// stats reads key for a public fairness route, writing the 404 or 503
+// stats reads key for a public fairness route, writing the 404 or 500
 // itself. Anyone may read: there's no caller check.
 func (s *server) stats(w http.ResponseWriter, ctx context.Context, key string) ([]byte, bool) {
 	if s.fairStats == nil {
@@ -89,7 +89,7 @@ func (s *server) stats(w http.ResponseWriter, ctx context.Context, key string) (
 		return nil, false
 	case err != nil:
 		log.Printf("fairness: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
 		return nil, false
 	}
 	return body, true
@@ -121,7 +121,7 @@ func (s *server) fairnessDie(w http.ResponseWriter, r *http.Request) {
 	var snap fairness.Snapshot
 	if err := json.Unmarshal(body, &snap); err != nil {
 		log.Printf("fairness: %s: %v", fairness.LatestKey, err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
 		return
 	}
 	die, source := r.PathValue("die"), r.URL.Query().Get("source")
@@ -155,7 +155,7 @@ func (s *server) fairnessHistory(w http.ResponseWriter, r *http.Request) {
 	var h fairness.History
 	if err := json.Unmarshal(body, &h); err != nil {
 		log.Printf("fairness: %s: %v", fairness.HistoryKey, err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
 		return
 	}
 	out := fairness.History{Days: []fairness.HistoryDay{}}

@@ -97,7 +97,7 @@ func TestRollIsStoredForItsOwner(t *testing.T) {
 func TestRollNotShownWhenNotSaved(t *testing.T) {
 	s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{4}} }, identify: as(auth.User, "u1"), history: &fakeHistory{err: errors.New("boom")}}
 	rec := serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
-	if rec.Code != 503 || strings.Contains(rec.Body.String(), "total") {
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), "total") {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
@@ -123,7 +123,7 @@ func TestRollsList(t *testing.T) {
 		{"limit 101", as(auth.User, "u1"), &fakeHistory{}, "?limit=101", 400, 0},
 		{"limit not a number", as(auth.User, "u1"), &fakeHistory{}, "?limit=x", 400, 0},
 		{"before not a roll id", as(auth.User, "u1"), &fakeHistory{}, "?before=ROLL%23x", 400, 0},
-		{"store down", as(auth.User, "u1"), &fakeHistory{err: errors.New("boom")}, "", 503, 50},
+		{"store down", as(auth.User, "u1"), &fakeHistory{err: errors.New("boom")}, "", 500, 50},
 	} {
 		s := &server{identify: tc.identify, history: tc.h}
 		rec := serve(s, "GET", "/api/dice/rolls"+tc.query, "")

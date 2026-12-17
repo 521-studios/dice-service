@@ -54,7 +54,7 @@ func (s *server) rolls(w http.ResponseWriter, r *http.Request) {
 	recs, next, err := s.history.List(r.Context(), caller.Sub, before, limit)
 	if err != nil {
 		log.Printf("rolls: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
 		return
 	}
 	if recs == nil {
