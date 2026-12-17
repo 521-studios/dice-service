@@ -139,14 +139,25 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner, via := attribute(caller, req.OnBehalfOf)
-	if !s.checkDevices(w, r.Context(), owner, req.Physical) {
-		return
+	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
+	if caller.Kind == auth.User || caller.Kind == auth.Service {
+		reporter = fairness.Pixels521
+	}
+	s.rollFor(r.Context(), w, reporter, owner, via, req)
+}
+
+// rollFor makes a parsed roll for owner ("" = keep no history), counting its
+// physical faces under reporter, and writes the response. It says whether
+// the roll was made and sent.
+func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, reporter, owner, via string, req rollRequest) bool {
+	if !s.checkDevices(ctx, w, owner, req.Physical) {
+		return false
 	}
 	st := req.Structured
 	if st == nil {
 		st = &dice.Structured{Formulas: []dice.Formula{{Formula: req.Expr, Label: req.Label}}}
 	}
-	c := &counter{src: s.src(r.Context())}
+	c := &counter{src: s.src(ctx)}
 	c.q, _ = c.src.(quantumSource)
 	res, err := dice.RollStructured(*st, req.Physical, c)
 	// Dice rolled before a runtime 400 (an explosion or total cap) count too:
@@ -156,7 +167,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		physical = nil
 	}
-	s.record(r.Context(), caller.Kind, c.dice, physical)
+	s.record(ctx, reporter, c.dice, physical)
 	quantum := 0
 	if c.q != nil {
 		c.q.Done()
@@ -167,7 +178,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		if !errors.As(err, &de) {
 			log.Printf("roll: %v", err)
 			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "roll failed"})
-			return
+			return false
 		}
 		e := errorResponse{Error: de.Msg}
 		if de.Formula >= 0 && req.Structured != nil {
@@ -177,7 +188,7 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 			e.Pos = &de.Pos
 		}
 		writeJSON(w, http.StatusBadRequest, e)
-		return
+		return false
 	}
 	source, id := sourceLabel(quantum, len(c.dice)-quantum, len(req.Physical)), ulid.Make().String()
 	var resp any = structuredResponse{Name: st.Name, RollMode: st.RollMode, Total: res.Total, Results: res.Sections, Source: source, RollID: id}
@@ -189,22 +200,23 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("roll: marshal: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "roll failed"})
-		return
+		return false
 	}
 	// An attributed roll is shown only once it's in the user's history, so a
 	// failed save can't become a quiet reroll-until-you-like-it.
 	if owner != "" && s.history != nil {
 		rec := history.Record{RollID: id, At: time.Now().UTC(), Via: via, Result: body}
-		if err := s.history.Put(r.Context(), owner, rec); err != nil {
+		if err := s.history.Put(ctx, owner, rec); err != nil {
 			log.Printf("roll: %v", err)
 			writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "the roll couldn't be saved to your history, so it wasn't kept; try again"})
-			return
+			return false
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write(append(body, '\n')); err != nil {
 		log.Printf("roll: write: %v", err)
 	}
+	return true
 }
 
 // attribute says whose history a roll belongs in: the signed-in user, or the
@@ -233,13 +245,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // record counts a roll's dice for fairness tracking. Every die the RNG
 // produced counts, kept or not (rerolls, advantage's other roll): the test is
 // of the source. A failed write is logged, never the caller's problem.
-func (s *server) record(ctx context.Context, kind auth.CallerKind, rolled []fairness.Die, physical []dice.Physical) {
+func (s *server) record(ctx context.Context, reporter string, rolled []fairness.Die, physical []dice.Physical) {
 	if s.fair == nil || len(rolled)+len(physical) == 0 {
 		return
-	}
-	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
-	if kind == auth.User || kind == auth.Service {
-		reporter = fairness.Pixels521
 	}
 	for _, p := range physical {
 		rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Source: reporter, Device: p.DeviceID})

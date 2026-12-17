@@ -26,10 +26,12 @@ var (
 )
 
 type Device struct {
-	PixelID      string    `json:"pixel_id"`
-	Name         string    `json:"name"`
-	Sides        int       `json:"sides"`
-	RegisteredAt time.Time `json:"registered_at"`
+	PixelID      string     `json:"pixel_id"`
+	Name         string     `json:"name"`
+	Sides        int        `json:"sides"`
+	RegisteredAt time.Time  `json:"registered_at"`
+	LastSeen     *time.Time `json:"last_seen,omitempty"` // last webhook roll
+	Battery      *float64   `json:"battery,omitempty"`   // 0 to 1, as of LastSeen
 }
 
 // DB is the DynamoDB calls the registry makes.
@@ -142,6 +144,31 @@ func (s *Store) Rename(ctx context.Context, sub, id, name string) (Device, error
 	return decode(out.Attributes)
 }
 
+// Seen notes a webhook roll from one of sub's devices, with its battery
+// level if the app sent one.
+func (s *Store) Seen(ctx context.Context, sub, id string, battery *float64) error {
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	set, vals := "SET last_seen = :t", map[string]types.AttributeValue{":t": str(now().UTC().Truncate(time.Second).Format(time.RFC3339))}
+	if battery != nil {
+		set += ", battery = :b"
+		vals[":b"] = &types.AttributeValueMemberN{Value: strconv.FormatFloat(*battery, 'f', -1, 64)}
+	}
+	_, err := s.DB.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                 aws.String(s.Table),
+		Key:                       userKey(sub, id),
+		UpdateExpression:          aws.String(set),
+		ConditionExpression:       aws.String("attribute_exists(pk)"),
+		ExpressionAttributeValues: vals,
+	})
+	if err != nil {
+		return fmt.Errorf("devices: seen: %w", err)
+	}
+	return nil
+}
+
 // Delete releases one of sub's devices, so anyone can register it.
 func (s *Store) Delete(ctx context.Context, sub, id string) error {
 	_, err := s.DB.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
@@ -228,5 +255,20 @@ func decode(it map[string]types.AttributeValue) (Device, error) {
 	if err != nil {
 		return Device{}, fmt.Errorf("devices: registered_at: %w", err)
 	}
-	return Device{PixelID: sk.Value[len("DEVICE#"):], Name: name.Value, Sides: sides, RegisteredAt: t}, nil
+	d := Device{PixelID: sk.Value[len("DEVICE#"):], Name: name.Value, Sides: sides, RegisteredAt: t}
+	if v, ok := it["last_seen"].(*types.AttributeValueMemberS); ok {
+		seen, err := time.Parse(time.RFC3339, v.Value)
+		if err != nil {
+			return Device{}, fmt.Errorf("devices: last_seen: %w", err)
+		}
+		d.LastSeen = &seen
+	}
+	if v, ok := it["battery"].(*types.AttributeValueMemberN); ok {
+		b, err := strconv.ParseFloat(v.Value, 64)
+		if err != nil {
+			return Device{}, fmt.Errorf("devices: battery: %w", err)
+		}
+		d.Battery = &b
+	}
+	return d, nil
 }

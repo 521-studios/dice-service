@@ -19,6 +19,7 @@ type Devices interface {
 	List(ctx context.Context, sub string) ([]devices.Device, error)
 	Rename(ctx context.Context, sub, id, name string) (devices.Device, error)
 	Delete(ctx context.Context, sub, id string) error
+	Seen(ctx context.Context, sub, id string, battery *float64) error
 	Owner(ctx context.Context, id string) (owner string, sides int, err error)
 }
 
@@ -150,7 +151,7 @@ func (s *server) deviceResult(w http.ResponseWriter, err error, ok func()) {
 // doesn't have, or with the wrong die. It writes the refusal; false means
 // stop. Faces without a device_id aren't checked: there's nothing to check
 // them against.
-func (s *server) checkDevices(w http.ResponseWriter, ctx context.Context, owner string, physical []dice.Physical) bool {
+func (s *server) checkDevices(ctx context.Context, w http.ResponseWriter, owner string, physical []dice.Physical) bool {
 	for i, p := range physical {
 		if p.DeviceID == "" {
 			continue

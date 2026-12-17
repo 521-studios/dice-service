@@ -18,6 +18,7 @@ type fakeDevices struct {
 	err       error
 	gotSub    string
 	gotDevice devices.Device
+	seen      []string
 }
 
 func (f *fakeDevices) Register(_ context.Context, sub string, d devices.Device) (devices.Device, error) {
@@ -55,6 +56,11 @@ func (f *fakeDevices) Delete(_ context.Context, sub, id string) error {
 		return devices.ErrNotFound
 	}
 	return nil
+}
+
+func (f *fakeDevices) Seen(_ context.Context, sub, id string, battery *float64) error {
+	f.seen = append(f.seen, sub+"/"+id)
+	return f.err
 }
 
 func (f *fakeDevices) Owner(_ context.Context, id string) (string, int, error) {

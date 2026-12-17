@@ -56,6 +56,8 @@ components:
         name: {type: string, maxLength: 100}
         sides: {type: integer, minimum: 1, maximum: 1000}
         registered_at: {type: string, format: date-time}
+        last_seen: {type: string, format: date-time, description: The last roll it sent through the webhook}
+        battery: {type: number, minimum: 0, maximum: 1, description: Its battery level as of last_seen}
     RollRequest:
       type: object
       description: Exactly one of expr or structured.
@@ -283,6 +285,80 @@ paths:
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/hook:
+    post:
+      summary: Make your Pixels app webhook token, replacing any you had
+      description: The token is shown only here. Point the Pixels app's webhook at webhook_path on this host. Making a new one stops the old one working.
+      security: [{user: []}]
+      responses:
+        "200":
+          description: The new token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hook_token, webhook_path, created_at]
+                properties:
+                  hook_token: {type: string}
+                  webhook_path: {type: string}
+                  created_at: {type: string, format: date-time}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    get:
+      summary: Whether you have a webhook token, and when it was made (never the token itself)
+      security: [{user: []}]
+      responses:
+        "200":
+          description: You have one
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created_at]
+                properties:
+                  created_at: {type: string, format: date-time}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have none, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    delete:
+      summary: Revoke your webhook token
+      security: [{user: []}]
+      responses:
+        "204": {description: Revoked}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have none, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/pixels/webhook/{hook_token}:
+    parameters:
+      - {name: hook_token, in: path, required: true, schema: {type: string}, description: The token from POST /api/dice/hook. It is the credential.}
+    post:
+      summary: The Pixels phone app's webhook
+      description: >-
+        Takes the app's roll JSON. A Pixel you haven't registered is registered to you on its first roll (named pixelName).
+        The roll is the die alone, kept in your history with via pixels-app, and counted as self-reported by a third-party app (pixels-api).
+      security: [{}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pixelId, faceValue, dieType]
+              properties:
+                pixelId: {type: integer}
+                faceValue: {type: integer, minimum: 1}
+                dieType: {type: string, example: d20}
+                pixelName: {type: string}
+                batteryLevel: {type: number, minimum: 0, maximum: 1}
+      responses:
+        "200": {description: The roll, content: {application/json: {schema: {$ref: "#/components/schemas/ExprResult"}}}}
+        "400": {description: "Bad JSON, a missing pixelId, a dieType that isn't d<sides>, or a face off the die", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Unknown or revoked token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "403": {description: The die is registered to someone else, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
         "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:

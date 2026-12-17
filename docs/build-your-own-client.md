@@ -83,6 +83,14 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" \
 
 A roll that names a device must come from its owner (or a backend's `on_behalf_of` the owner), with `die` equal to its sides. Otherwise it's a 400, or a 403 if the die is someone else's. We can't verify a physical face, so physical dice are always counted as self-reported, apart from the quantum and csprng stats.
 
+### The Pixels phone app
+
+The Pixels app can post every roll to a webhook. To point it at the dice service:
+1. `POST /api/dice/hook` (signed in) returns `{"hook_token","webhook_path"}`. The token is shown only once. Making a new one stops the old one working.
+2. In the Pixels app, set the webhook URL to `https://<521 host><webhook_path>`.
+
+Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 403. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
+
 ## Fairness stats
 
 Every die rolled is counted and tested daily. These routes need no sign-in and are cached for 5 minutes:
@@ -97,4 +105,4 @@ The same data is charted at `/dice/fairness` on the same host.
 
 ## Coming
 
-- The Pixels phone app's webhook, and rolling a registered die into a Let's Roll game.
+- Rolling a registered die into a Let's Roll game from the phone app (a device binding).

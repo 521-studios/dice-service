@@ -81,10 +81,16 @@ func (f *fake) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...
 	if !f.holds(in.ConditionExpression, nil, k) {
 		return nil, &types.ConditionalCheckFailedException{}
 	}
-	if aws.ToString(in.UpdateExpression) != "SET #n = :n" || in.ExpressionAttributeNames["#n"] != "name" {
-		panic("unexpected update")
+	switch aws.ToString(in.UpdateExpression) {
+	case "SET #n = :n":
+		f.rows[k][in.ExpressionAttributeNames["#n"]] = in.ExpressionAttributeValues[":n"]
+	case "SET last_seen = :t":
+		f.rows[k]["last_seen"] = in.ExpressionAttributeValues[":t"]
+	case "SET last_seen = :t, battery = :b":
+		f.rows[k]["last_seen"], f.rows[k]["battery"] = in.ExpressionAttributeValues[":t"], in.ExpressionAttributeValues[":b"]
+	default:
+		panic("unexpected update " + aws.ToString(in.UpdateExpression))
 	}
-	f.rows[k]["name"] = in.ExpressionAttributeValues[":n"]
 	return &dynamodb.UpdateItemOutput{Attributes: f.rows[k]}, nil
 }
 
@@ -160,6 +166,20 @@ func TestRegistry(t *testing.T) {
 	}
 	if _, err := s.Rename(ctx, "bob", "px1", "Mine"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("bob renames alice's: %v", err)
+	}
+	if err := s.Seen(ctx, "alice", "px1", nil); err != nil {
+		t.Fatal(err)
+	}
+	half := 0.5
+	if err := s.Seen(ctx, "alice", "px2", &half); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Seen(ctx, "bob", "px1", nil); err == nil {
+		t.Error("seen on someone else's die")
+	}
+	ds, _ = s.List(ctx, "alice")
+	if ds[0].LastSeen == nil || ds[0].Battery != nil || ds[1].Battery == nil || *ds[1].Battery != 0.5 {
+		t.Errorf("after seen: %+v", ds)
 	}
 	if err := s.Delete(ctx, "bob", "px1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("bob releases alice's: %v", err)
