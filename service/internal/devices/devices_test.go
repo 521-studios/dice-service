@@ -133,7 +133,7 @@ func newStore() (*Store, *fake) {
 
 func TestRegistry(t *testing.T) {
 	ctx := context.Background()
-	s, _ := newStore()
+	s, f := newStore()
 	d20 := Device{PixelID: "px1", Name: "Red", Sides: 20}
 	got, err := s.Register(ctx, "alice", d20)
 	if err != nil || got.Name != "Red" || got.RegisteredAt.IsZero() {
@@ -177,6 +177,9 @@ func TestRegistry(t *testing.T) {
 	}
 	if d, err := s.Bind(ctx, "alice", "px2", &Binding{App: "lets-roll", GameID: "7"}); err != nil || d.Binding.CharacterID != "" {
 		t.Errorf("bind without a character: %+v %v", d, err)
+	}
+	if _, ok := f.rows[[2]string{"USER#alice", "DEVICE#px2"}]["binding"].(*types.AttributeValueMemberM).Value["character_id"]; ok {
+		t.Error("an empty character_id was stored")
 	}
 	if _, err := s.Bind(ctx, "bob", "px1", b); !errors.Is(err, ErrNotFound) {
 		t.Errorf("bob binds alice's: %v", err)

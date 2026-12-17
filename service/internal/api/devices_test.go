@@ -117,6 +117,7 @@ func TestDeviceRoutes(t *testing.T) {
 		{"bind no game", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll"}`, &server{identify: alice, devices: &fakeDevices{}}, 400},
 		{"bind long game", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"` + strings.Repeat("9", 65) + `"}`, &server{identify: alice, devices: &fakeDevices{}}, 400},
 		{"bind long character", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"7","character_id":"` + strings.Repeat("9", 65) + `"}`, &server{identify: alice, devices: &fakeDevices{}}, 400},
+		{"bind longest ids", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"` + strings.Repeat("9", 64) + `","character_id":"` + strings.Repeat("9", 64) + `"}`, &server{identify: alice, devices: &fakeDevices{}}, 200},
 		{"bind not JSON", "PUT", "/api/dice/devices/px20/binding", `{`, &server{identify: alice, devices: &fakeDevices{}}, 400},
 		{"bind someone else's", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"7"}`, &server{identify: as(auth.User, "bob"), devices: &fakeDevices{}}, 404},
 		{"bind as a service", "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"7"}`, &server{identify: as(auth.Service, "lr"), devices: &fakeDevices{}}, 403},
@@ -133,6 +134,10 @@ func TestDeviceRoutes(t *testing.T) {
 	rec := serve(&server{identify: alice, devices: &fakeDevices{}}, "PUT", "/api/dice/devices/px20/binding", `{"app":"lets-roll","game_id":"7","character_id":"42"}`)
 	if !strings.Contains(rec.Body.String(), `"binding":{"app":"lets-roll","game_id":"7","character_id":"42"}`) {
 		t.Errorf("bind body: %s", rec.Body)
+	}
+	rec = serve(&server{identify: alice, devices: &fakeDevices{}}, "DELETE", "/api/dice/devices/px20/binding", "")
+	if strings.Contains(rec.Body.String(), "binding") {
+		t.Errorf("unbind body: %s", rec.Body)
 	}
 	f := &fakeDevices{}
 	rec = serve(&server{identify: alice, devices: f}, "GET", "/api/dice/devices", "")
