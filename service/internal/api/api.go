@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	_ "embed"
 	"errors"
 	"net/http"
 	"strings"
@@ -43,6 +44,9 @@ func New(originVerify []string, a Auth, anon Limiter, h History) (http.Handler, 
 	return requireOrigin(accepted, s.routes()), nil
 }
 
+//go:embed openapi.yaml
+var openapi []byte
+
 // ViewerIPHeader is set by a CloudFront Function to the viewer's address.
 // It's trusted only because the origin gate runs first.
 const ViewerIPHeader = "X-Viewer-Ip"
@@ -81,6 +85,10 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/dice/roll", s.roll)
 	mux.HandleFunc("GET /api/dice/rolls", s.rolls)
+	mux.HandleFunc("GET /api/dice/openapi.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write(openapi)
+	})
 	mux.HandleFunc("GET /api/dice/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

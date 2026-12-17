@@ -1,0 +1,182 @@
+openapi: 3.1.0
+info:
+  title: 521 dice service
+  version: "1"
+  description: |
+    The 521 dice roller. Anyone can roll; signed-in rolls are kept for 90 days.
+    Notation is DiceBag's (`2d6+3`, `4d6d1`, `1d20e`, `8d6r1`, `3d20k1`, `2d20kl1`, `6d10t8`),
+    with dice up to d1000. See docs/build-your-own-client.md.
+servers:
+  - url: /
+    description: The 521 app host the page came from (every 521 host mounts /api/dice/*)
+components:
+  securitySchemes:
+    user:
+      type: http
+      scheme: bearer
+      description: A 521 sign-in token (Authorization Bearer, or X-Access-Token). PATs (dice.write, dice.read) are coming.
+    service:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+      description: A client-credentials token with scope dice:roll (aud dice-<env>-svc), at most 5 minutes long.
+  schemas:
+    Formula:
+      type: object
+      properties:
+        formula: {type: string, maxLength: 256, example: "1d20+7"}
+        label: {type: string}
+        note: {type: string}
+        critical_range: {type: integer, minimum: 1, maximum: 21, default: 20}
+        fumble_range: {type: integer, minimum: 0, maximum: 20, default: 1}
+        unique_id: {type: integer}
+        variables: {type: array, items: {type: string}}
+    Structured:
+      type: object
+      required: [formulas]
+      properties:
+        name: {type: string}
+        roll_mode: {type: string, enum: [normal, advantage, disadvantage, fortune, misfortune]}
+        formulas: {type: array, minItems: 1, maxItems: 20, items: {$ref: "#/components/schemas/Formula"}}
+    Physical:
+      type: object
+      required: [die, face]
+      description: A face read off a real die, used in place of the next roll of that die size.
+      properties:
+        die: {type: integer, minimum: 1, maximum: 1000}
+        face: {type: integer, minimum: 1}
+        device_id: {type: string}
+    RollRequest:
+      type: object
+      description: Exactly one of expr or structured.
+      properties:
+        expr: {type: string, maxLength: 256, example: "2d6+3"}
+        label: {type: string}
+        structured: {$ref: "#/components/schemas/Structured"}
+        physical: {type: array, items: {$ref: "#/components/schemas/Physical"}}
+        on_behalf_of:
+          type: string
+          description: Service tokens only. The user (sub) the roll is for; it goes to their history.
+    Section:
+      type: object
+      required: [formula, value]
+      properties:
+        formula: {type: string, description: "NdM without options, or the constant"}
+        value: {type: integer}
+        tally: {type: array, items: {type: integer}, description: The faces kept}
+        sign: {type: string, enum: ["+", "-", "*", "/"]}
+        critical: {type: boolean}
+        fumble: {type: boolean}
+    SectionResult:
+      type: object
+      required: [total]
+      properties:
+        label: {type: string}
+        formula: {type: string}
+        total: {type: integer}
+        structured_result: {type: array, items: {$ref: "#/components/schemas/Section"}}
+        discarded_result: {type: array, items: {$ref: "#/components/schemas/Section"}}
+        discarded_total: {type: integer}
+        roll_mode: {type: string}
+        critical: {type: boolean}
+        fumble: {type: boolean}
+        note: {type: string}
+    Source:
+      type: string
+      enum: [csprng, pixels, mixed]
+      description: Where the dice came from. quantum is added with the ANU entropy pool.
+    ExprResult:
+      type: object
+      required: [total, sections, source, roll_id]
+      properties:
+        label: {type: string}
+        total: {type: integer}
+        sections: {type: array, items: {$ref: "#/components/schemas/Section"}}
+        source: {$ref: "#/components/schemas/Source"}
+        roll_id: {type: string, description: ULID}
+    StructuredResult:
+      type: object
+      description: lets-roll's structured roll shape, plus source and roll_id.
+      required: [total, structured_results, source, roll_id]
+      properties:
+        name: {type: string}
+        roll_mode: {type: string}
+        total: {type: integer}
+        structured_results: {type: array, items: {$ref: "#/components/schemas/SectionResult"}}
+        source: {$ref: "#/components/schemas/Source"}
+        roll_id: {type: string}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        formula: {type: integer, description: Index into structured.formulas}
+        pos: {type: integer, description: Character offset in that formula}
+paths:
+  /api/dice/roll:
+    post:
+      summary: Roll dice
+      security: [{}, {user: []}, {service: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RollRequest"}
+      responses:
+        "200":
+          description: The roll. ExprResult for expr, StructuredResult for structured.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ExprResult"
+                  - $ref: "#/components/schemas/StructuredResult"
+        "400": {description: Bad notation or request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: A credential was sent and refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "429":
+          description: Too many anonymous rolls from this address (300 per 5 minutes). Sign in, or wait.
+          headers: {Retry-After: {schema: {type: integer}}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503": {description: Try again. For a signed-in roll, the result is not returned unless it was saved., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/rolls:
+    get:
+      summary: Your roll history, newest first (90 days)
+      security: [{user: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: before, in: query, schema: {type: string}, description: The next value from the previous page}
+      responses:
+        "200":
+          description: A page of rolls. A page can be short and still have a next.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rolls]
+                properties:
+                  rolls:
+                    type: array
+                    items:
+                      type: object
+                      required: [roll_id, at, result]
+                      properties:
+                        roll_id: {type: string}
+                        at: {type: string, format: date-time}
+                        via: {type: string, description: The service that rolled for you}
+                        result: {description: The roll response as it was returned}
+                  next: {type: string}
+        "400": {description: Bad limit or before, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "403": {description: Service tokens can't read history, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/openapi.yaml:
+    get:
+      summary: This document
+      security: [{}]
+      responses:
+        "200": {description: OpenAPI 3.1, content: {application/yaml: {}}}
+  /api/dice/healthz:
+    get:
+      summary: Liveness
+      security: [{}]
+      responses:
+        "200": {description: ok}

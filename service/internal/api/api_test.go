@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +78,35 @@ func TestOriginSecretIsTrimmed(t *testing.T) {
 	}
 	if _, err := New([]string{" \n", ""}, Auth{}, nil, nil); err == nil {
 		t.Error("an all-whitespace secret was accepted")
+	}
+}
+
+// Every path and method in openapi.yaml is routed, and the served document
+// is the embedded one.
+func TestOpenAPIMatchesRoutes(t *testing.T) {
+	s := &server{identify: anonymous, identifyReader: anonymous}
+	var path string
+	n := 0
+	for _, line := range strings.Split(string(openapi), "\n") {
+		switch {
+		case strings.HasPrefix(line, "  /api/dice/"):
+			path = strings.TrimSuffix(strings.TrimSpace(line), ":")
+		case path != "" && (line == "    get:" || line == "    post:"):
+			n++
+			method := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(line), ":"))
+			rec := httptest.NewRecorder()
+			s.routes().ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader("{}")))
+			if rec.Code == 404 || rec.Code == 405 {
+				t.Errorf("%s %s is in openapi.yaml but not routed (%d)", method, path, rec.Code)
+			}
+		}
+	}
+	if n != 4 {
+		t.Errorf("found %d operations in openapi.yaml, want 4: update this test with the spec", n)
+	}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))
+	if rec.Body.String() != string(openapi) || rec.Header().Get("Content-Type") != "application/yaml" {
+		t.Errorf("served spec: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 }
