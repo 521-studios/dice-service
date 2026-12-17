@@ -560,7 +560,7 @@ func TestReaderURL(t *testing.T) {
 // The band is exactly the counts Outside5Sigma doesn't flag, so the page's
 // shaded band and its red faces always agree.
 func TestBand5Sigma(t *testing.T) {
-	for _, c := range []struct{ n, sides int }{{120, 6}, {1415, 20}, {7123, 100}, {5000, 1000}, {60, 2}, {57073, 20}, {31, 6}} {
+	for _, c := range []struct{ n, sides int }{{120, 6}, {1415, 20}, {7123, 100}, {5000, 1000}, {60, 2}, {57073, 20}, {31, 6}, {10, 2}, {20, 2}} {
 		q := 1 / float64(c.sides)
 		b := band5Sigma(c.n, q)
 		for k := 0; k <= c.n; k++ {

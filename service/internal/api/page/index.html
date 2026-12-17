@@ -37,7 +37,7 @@
       <dt>Do the counts fit a fair die?</dt>
       <dd>The chi-squared and Kolmogorov–Smirnov tests start once there are five expected rolls per face. Each gives a p-value: how often a fair die would look at least this uneven. On a fair die, p lands anywhere between 0 and 1, so small values turn up by chance. Each day's test covers every roll so far, so a low p can linger for days before it washes out. We sound the alarm only below one in a million.</dd>
       <dt>The 5σ band</dt>
-      <dd>Each face's count is checked with an exact binomial test at five standard deviations (5σ). The shaded band is the counts that pass. It narrows as rolls add up, and its width is, near enough, the "fair to within" figure: how precisely we've shown each face comes up 1 time in N.</dd>
+      <dd>Each face's count is checked with an exact binomial test at five standard deviations (5σ). The shaded band is the counts that pass, and it narrows as rolls add up. "Fair to within" sums up the same 5σ precision as one number: how closely we've shown each face comes up 1 time in N.</dd>
       <dt>Order, not just counts</dt>
       <dd>A die can have perfect counts and still follow a pattern, such as high, low, high, low. Each day we run a runs test and check correlation between rolls 1 to 20 apart, within each server's stream of rolls.</dd>
       <dt>Nothing is pooled</dt>

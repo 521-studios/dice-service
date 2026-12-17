@@ -132,7 +132,7 @@ function panel(d, draws) {
 
   p.append(el('div', { class: 'tiles' },
     tile('Rolls counted', num(c.n), `${num(d.day.n)} on ${day(snap.date)}`),
-    t && failed
+    t && failedCounts(t)
       ? tile('Fair to within', '—', "doesn't apply: it fails the tests")
       : tile('Fair to within', t ? pct(t.fair_within_pct) : '—', `of 1 in ${num(d.sides)} per face, at 5σ`),
     pTile('Chi-squared p', t && t.chi_squared.p),
@@ -147,7 +147,7 @@ function panel(d, draws) {
     p.append(facesFigure(d, draws));
     const rows = hist.filter((h) => h.die === d.die && h.source === d.source);
     const prec = rows.filter((h) => h.fair_within_pct != null);
-    if (prec.length > 1) p.append(precisionFigure(prec, draws));
+    if (prec.length > 1 && !failedCounts(t)) p.append(precisionFigure(prec, draws)); // a precision of fairness, moot once it fails
     const tested = rows.filter((h) => h.chi_squared_p != null);
     if (tested.length > 1) p.append(pFigure(tested, draws));
   }
@@ -187,7 +187,7 @@ function facesFigure(d, draws) {
   const said = faces.slice(0, 3).map((f) => `Face ${f} came up ${(c.faces[f - 1] / (c.n * q)).toFixed(1)}× as often as a fair die would.`);
   if (faces.length > 3) said.push(`${faces.length - 3} more faces are outside the band.`);
   if (faces.length && !failedCounts(c.tests)) {
-    said.push(`With ${num(d.sides)} faces, one lands outside now and then by chance, so the verdict rests on the tests above.`);
+    said.push('A fair die very rarely puts a face out there, so watch this face. The verdict rests on the tests above.');
   }
   return figure('How far each face is from fair',
     `Each face's share of the rolls, against an exactly fair 1 in ${num(d.sides)}. A face inside the shaded band passes the 5σ test.`,
