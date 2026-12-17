@@ -102,12 +102,12 @@ func TestFairnessUnavailable(t *testing.T) {
 	} {
 		s := &server{identify: anonymous, fairStats: stats}
 		for _, path := range []string{"/api/dice/fairness/d20", "/api/dice/fairness/history"} {
-			if code, cache, _ := get(t, s, path); code != 503 || cache != "" {
+			if code, cache, _ := get(t, s, path); code != 500 || cache != "" {
 				t.Errorf("%s with %v: %d %q", path, stats, code, cache)
 			}
 		}
 	}
-	if code, _, _ := get(t, &server{identify: anonymous, fairStats: fakeStats{fairness.LatestKey: "boom"}}, "/api/dice/fairness"); code != 503 {
+	if code, _, _ := get(t, &server{identify: anonymous, fairStats: fakeStats{fairness.LatestKey: "boom"}}, "/api/dice/fairness"); code != 500 {
 		t.Errorf("latest with a failed read: %d", code)
 	}
 }
@@ -163,7 +163,7 @@ func TestFairnessExport(t *testing.T) {
 		code int
 	}{
 		"not published": {&server{identify: anonymous}, 404},
-		"sign fails":    {&server{identify: anonymous, fairStats: fakeStats{"sign": "boom"}}, 503},
+		"sign fails":    {&server{identify: anonymous, fairStats: fakeStats{"sign": "boom"}}, 500},
 	} {
 		rec := httptest.NewRecorder()
 		c.s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/fairness/export/2026-12-17/counts.csv", nil))

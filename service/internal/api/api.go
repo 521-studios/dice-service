@@ -104,13 +104,14 @@ type server struct {
 }
 
 // caller identifies the request's caller, or writes the refusal: a 401 for a
-// credential that failed, a 503 when the issuer couldn't be reached.
+// credential that failed, a 500 when the issuer couldn't be reached. Dice never
+// sends 502/503/504: lets-roll's CloudFront swaps those for an HTML page.
 func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules) (auth.Caller, bool) {
 	c, err := s.identify(r, rules)
 	switch {
 	case errors.Is(err, auth.ErrUnavailable):
 		log.Printf("auth: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "sign-in is unavailable; try again shortly"})
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "sign-in is unavailable; try again shortly"})
 		return c, false
 	case err != nil:
 		log.Printf("auth: %v", err)

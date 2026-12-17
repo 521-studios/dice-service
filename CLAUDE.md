@@ -31,7 +31,7 @@ docs/                    build-your-own-client.md, rotate-origin-verify.md, fair
 - `auth.Identify` reads at most one credential; a refused one is a 401, never anonymous. Users: `OIDC_ISSUER` + `USER_AUDIENCES` (SPA client ids). Services: `SVC_OIDC_ISSUER` (default `OIDC_ISSUER`), aud `dice-<env>-svc`, scope `dice:roll`, ≤5 min (plus 30 s clock skew). PATs: aud `dice-<env>-api`, `dice.write` to roll, `dice.read` for history. They're verified against `OIDC_ISSUER`, so they work only where that's auth-service (staging now; production after the cut-over).
 - `on_behalf_of` is honoured only from a service token (the dice:roll registration is the trust boundary); anything else is a 400.
 - Anonymous rolls are throttled per `X-Viewer-Ip` (trusted only behind the origin gate): 300 per 5 min, failing closed.
-- Attributed rolls are returned only after they're saved to history; a failed save is a 503 with no result.
+- Attributed rolls are returned only after they're saved to history; a failed save is a 500 with no result. Never send 502/503/504: lets-roll's CloudFront replaces them with its HTML maintenance page.
 - Keep `openapi.yaml` in step with the routes (`TestOpenAPIMatchesRoutes`) and `docs/build-your-own-client.md` in step with both.
 
 ## Notation (`internal/dice/parse.go` has the grammar)

@@ -143,16 +143,16 @@ func TestRouteRules(t *testing.T) {
 	}
 }
 
-// An issuer outage is a 503 to retry on both authed routes, not a 401 that
+// An issuer outage is a 500 to retry on both authed routes, not a 401 that
 // tells the client to drop its token.
-func TestIssuerDownIs503(t *testing.T) {
+func TestIssuerDownIs500(t *testing.T) {
 	down := func(*http.Request, auth.Rules) (auth.Caller, error) {
 		return auth.Caller{}, fmt.Errorf("%w: jwks: dial tcp: connection refused", auth.ErrUnavailable)
 	}
 	s := &server{identify: down, history: &fakeHistory{}}
 	for _, req := range [][3]string{{"POST", "/api/dice/roll", `{"expr":"1d6"}`}, {"GET", "/api/dice/rolls", ""}} {
 		rec := serve(s, req[0], req[1], req[2])
-		if rec.Code != 503 || strings.Contains(rec.Body.String(), "dial") {
+		if rec.Code != 500 || strings.Contains(rec.Body.String(), "dial") {
 			t.Errorf("%s %s: %d %s", req[0], req[1], rec.Code, rec.Body)
 		}
 	}

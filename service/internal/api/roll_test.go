@@ -234,7 +234,7 @@ func TestRollThrottle(t *testing.T) {
 	}{
 		{"anonymous within the limit", anonymous, &fakeLimiter{ok: true}, 200, true},
 		{"anonymous over the limit", anonymous, &fakeLimiter{}, 429, true},
-		{"throttle store down fails closed", anonymous, &fakeLimiter{err: errors.New("boom")}, 503, true},
+		{"throttle store down fails closed", anonymous, &fakeLimiter{err: errors.New("boom")}, 429, true},
 		{"signed-in rolls aren't IP-throttled", user, &fakeLimiter{}, 200, false},
 	} {
 		s := &server{src: func(context.Context) dice.Source { return &dice.Scripted{Faces: []int{3}} }, identify: tc.identify, anon: tc.lim}
@@ -244,6 +244,9 @@ func TestRollThrottle(t *testing.T) {
 		s.routes().ServeHTTP(rec, req)
 		if rec.Code != tc.code {
 			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		if rec.Code == 429 && rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: 429 without Retry-After", tc.name)
 		}
 		if checked := len(tc.lim.seen) > 0; checked != tc.checked || (checked && tc.lim.seen[0] != "203.0.113.9") {
 			t.Errorf("%s: limiter saw %v", tc.name, tc.lim.seen)
