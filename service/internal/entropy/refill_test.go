@@ -29,6 +29,7 @@ type refillFake struct {
 	unproc  int                         // BatchWriteItem leaves this many unprocessed, once
 	batches int                         // BatchWriteItem fails after this many (0: never)
 	upErr   error                       // UpdateItem on the level fails
+	qFailAt int                         // this Query call (1-based) fails
 	queries int
 }
 
@@ -38,6 +39,9 @@ func newRefillFake(t *testing.T, chunks int) *refillFake {
 
 func (f *refillFake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	f.queries++
+	if f.queries == f.qFailAt {
+		return nil, errors.New("query down")
+	}
 	if aws.ToString(in.KeyConditionExpression) != "pk = :pk" || in.ExpressionAttributeValues[":pk"].(*types.AttributeValueMemberS).Value != ChunkPK || in.Select != types.SelectCount || !aws.ToBool(in.ConsistentRead) {
 		f.t.Fatalf("unexpected query %+v", in)
 	}
@@ -140,7 +144,7 @@ func newRefiller(db *refillFake, fetch func(context.Context) ([]byte, error)) (*
 			if fetch != nil {
 				return fetch(ctx)
 			}
-			return make([]byte, Capacity*ChunkSize+100), nil // a partial tail is dropped
+			return make([]byte, Capacity*ChunkSize), nil // what one ANU call returns
 		}}, &calls
 }
 
@@ -388,5 +392,15 @@ func TestLevelWriteErrorIsReturned(t *testing.T) {
 	r, _ := newRefiller(db, nil)
 	if err := r.Run(context.Background(), false); err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestRecountFailureKeepsTheRefillError(t *testing.T) {
+	db := newRefillFake(t, 0)
+	db.batches, db.qFailAt = 2, 2 // the second batch fails, then the recount
+	r, _ := newRefiller(db, nil)
+	err := r.Run(context.Background(), false)
+	if err == nil || !strings.Contains(err.Error(), "throttled") || !strings.Contains(err.Error(), "query down") {
+		t.Fatalf("err %v", err)
 	}
 }
