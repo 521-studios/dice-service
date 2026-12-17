@@ -3,9 +3,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +17,9 @@ import (
 	"github.com/521studios/dice-service/internal/entropy"
 	"github.com/521studios/dice-service/internal/history"
 	"github.com/521studios/dice-service/internal/throttle"
+	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -66,7 +71,65 @@ func main() {
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
-	lambda.Start(httpadapter.NewV2(h).ProxyWithContext)
+	monthly, err := strconv.Atoi(os.Getenv("ANU_MONTHLY_CAP"))
+	if err != nil || monthly <= 0 {
+		log.Printf("startup: ANU_MONTHLY_CAP %q: the refill won't call ANU", os.Getenv("ANU_MONTHLY_CAP"))
+	}
+	r := &entropy.Refiller{DB: db, Table: table, Cap: monthly, Now: time.Now}
+	if id := os.Getenv("ANU_SECRET_ID"); id != "" {
+		r.Fetch = entropy.ANU{
+			URL:    "https://api.quantumnumbers.anu.edu.au",
+			Client: &http.Client{Timeout: 5 * time.Second},
+			Key: func(ctx context.Context) (string, error) {
+				sec, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &id})
+				if err != nil {
+					return "", err
+				}
+				return strings.TrimSpace(aws.ToString(sec.SecretString)), nil
+			},
+		}.Fetch
+	}
+	lambda.Start(route(httpadapter.NewV2(h).ProxyWithContext, r.Run))
+}
+
+// route sends the pool's stream records and the daily schedule to the
+// refill, and everything else (Function URL requests) to the API. Refill
+// errors are logged, not returned: a returned error would make Lambda retry
+// and could spend more ANU calls.
+func route(api func(context.Context, events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error), refill func(context.Context, bool) error) func(context.Context, json.RawMessage) (any, error) {
+	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var peek struct {
+			Source  string `json:"source"`
+			Records []struct {
+				EventSource string `json:"eventSource"`
+				Dynamodb    struct {
+					NewImage map[string]struct{ N string } `json:"NewImage"`
+				} `json:"dynamodb"`
+			} `json:"Records"`
+		}
+		_ = json.Unmarshal(raw, &peek) // an HTTP request has neither field
+		var err error
+		switch {
+		case peek.Source == "aws.events":
+			err = refill(ctx, true)
+		case len(peek.Records) > 0 && peek.Records[0].EventSource == "aws:dynamodb":
+			// The stream filter matches only low levels; check again here.
+			last := peek.Records[len(peek.Records)-1].Dynamodb.NewImage["level"].N
+			if n, e := strconv.Atoi(last); e == nil && n < entropy.Low {
+				err = refill(ctx, false)
+			}
+		default:
+			var req events.APIGatewayV2HTTPRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			return api(ctx, req)
+		}
+		if err != nil {
+			log.Printf("entropy: refill: %v", err)
+		}
+		return nil, nil
+	}
 }
 
 // authFromEnv builds the token rules. OIDC_ISSUER signs SPA tokens and

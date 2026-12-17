@@ -34,11 +34,15 @@ locals {
 
 # ─── DynamoDB: single table ──────────────────────────────────────────────────
 # USER#<sub>/ROLL#<ulid> (90-day ttl), STATS#…/DAY#…, SEQ#… (35-day ttl),
-# DEVICE#…, ENTROPY_LEASE, THROTTLE#ip#<ip>/W#<window> (expiring). TTL
-# deletion is lazy, so reads still check expiry.
+# DEVICE#…, THROTTLE#ip#<ip>/W#<window> (expiring), and the quantum pool:
+# ENTROPY/<ulid>, ENTROPY_LEVEL/LEVEL, ENTROPY_REFILL/- (lease),
+# ENTROPY_BUDGET#<yyyy-mm>/- (ANU calls this month). TTL deletion is lazy, so
+# reads still check expiry.
 resource "aws_dynamodb_table" "dice" {
   name                        = local.name
   billing_mode                = "PAY_PER_REQUEST"
+  stream_enabled              = true
+  stream_view_type            = "NEW_IMAGE" # the refill trigger reads the new level
   hash_key                    = "pk"
   range_key                   = "sk"
   deletion_protection_enabled = var.env == "production"
@@ -85,6 +89,11 @@ resource "aws_secretsmanager_secret_version" "origin_verify" {
   secret_string = random_password.origin_verify[0].result
 }
 
+# Devon sets this one out of band, per env.
+data "aws_secretsmanager_secret" "anu" {
+  name = "dice-service/${var.env}/anu-api-key"
+}
+
 # ─── IAM ─────────────────────────────────────────────────────────────────────
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
@@ -111,12 +120,16 @@ resource "aws_iam_role_policy_attachment" "basic" {
 
 data "aws_iam_policy_document" "lambda" {
   statement {
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]
     resources = [aws_dynamodb_table.dice.arn]
   }
   statement {
+    actions   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+    resources = [aws_dynamodb_table.dice.stream_arn]
+  }
+  statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.origin_verify.arn]
+    resources = [aws_secretsmanager_secret.origin_verify.arn, data.aws_secretsmanager_secret.anu.arn]
   }
 }
 
@@ -154,6 +167,8 @@ resource "aws_lambda_function" "api" {
       OIDC_ISSUER             = var.oidc_issuer
       SVC_OIDC_ISSUER         = var.svc_oidc_issuer
       USER_AUDIENCES          = join(",", var.user_audiences)
+      ANU_SECRET_ID           = data.aws_secretsmanager_secret.anu.arn
+      ANU_MONTHLY_CAP         = var.anu_monthly_cap
     }
   }
 
@@ -185,4 +200,82 @@ resource "aws_lambda_permission" "invoke_via_url" {
   function_name            = aws_lambda_function.api.function_name
   principal                = "*"
   invoked_via_function_url = true
+}
+
+# ─── Quantum pool refill (ej33.4) ────────────────────────────────────────────
+# The same function refills the pool: when a pop leaves ENTROPY_LEVEL below
+# entropy.Low, and once a day. Lambda can't filter DynamoDB numbers with < (N
+# is a string in the record), so the filter lists the low levels; keep it in
+# step with entropy.Low (8). -1 is a pop before the level item exists.
+resource "aws_lambda_event_source_mapping" "entropy_low" {
+  event_source_arn       = aws_dynamodb_table.dice.stream_arn
+  function_name          = aws_lambda_function.api.arn
+  starting_position      = "LATEST"
+  batch_size             = 100
+  maximum_retry_attempts = 0                            # a retry could spend another ANU call
+  depends_on             = [aws_iam_role_policy.lambda] # creation checks the role can read the stream
+
+  filter_criteria {
+    filter {
+      pattern = jsonencode({
+        eventName = ["MODIFY", "INSERT"]
+        dynamodb = {
+          Keys     = { pk = { S = ["ENTROPY_LEVEL"] } }
+          NewImage = { level = { N = [for i in range(-1, 8) : tostring(i)] } }
+        }
+      })
+    }
+  }
+  tags = local.tags
+}
+
+resource "aws_cloudwatch_event_rule" "entropy_daily" {
+  name                = "${local.name}-entropy-daily"
+  description         = "Recount the quantum pool, refill it if low, report"
+  schedule_expression = "cron(0 9 * * ? *)"
+  tags                = local.tags
+}
+
+resource "aws_cloudwatch_event_target" "entropy_daily" {
+  rule = aws_cloudwatch_event_rule.entropy_daily.name
+  arn  = aws_lambda_function.api.arn
+  retry_policy {
+    maximum_retry_attempts = 0
+  }
+}
+
+resource "aws_lambda_permission" "entropy_daily" {
+  statement_id  = "AllowEntropyDaily"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.entropy_daily.arn
+}
+
+# The daily run logs ENTROPY_EMPTY when the pool is still empty after its
+# refill attempt. ponytail: no alarm action; there's no SNS topic in this
+# account yet (same as auth-service). Add alarm_actions when one exists.
+resource "aws_cloudwatch_log_metric_filter" "entropy_empty" {
+  name           = "${local.name}-entropy-empty"
+  log_group_name = aws_cloudwatch_log_group.api.name
+  pattern        = "\"ENTROPY_EMPTY\""
+  metric_transformation {
+    name      = "EntropyEmpty"
+    namespace = "dice-service/${var.env}"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "entropy_empty" {
+  alarm_name          = "${local.name}-entropy-empty"
+  alarm_description   = "The daily check found the quantum pool empty after trying to refill it: rolls are all csprng. Search the Lambda log for 'entropy:' (ANU errors, budget used up)."
+  namespace           = "dice-service/${var.env}"
+  metric_name         = "EntropyEmpty"
+  statistic           = "Sum"
+  period              = 86400 # stays in alarm until the next daily check
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  tags                = local.tags
 }
