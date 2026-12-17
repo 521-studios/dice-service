@@ -5,3 +5,4 @@ bootstrap
 terraform/.terraform/
 terraform/tfplan*
 .DS_Store
+service/tmp/
