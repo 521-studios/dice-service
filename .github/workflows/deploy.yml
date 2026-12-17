@@ -69,6 +69,8 @@ jobs:
             -backend-config="key=dice-service/staging/terraform.tfstate"
       - name: Terraform Plan
         working-directory: terraform
+        env:
+          TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
         run: tofu plan -input=false -no-color -out=tfplan -var="env=staging" -var="oidc_issuer=${OIDC_ISSUER}" -var="user_audiences=${USER_AUDIENCES}"
       - name: Guard against unreviewed destroys
         working-directory: terraform
