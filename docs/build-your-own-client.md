@@ -49,7 +49,16 @@ This returns `{"rolls":[{"roll_id","at","result"}…],"next":"…"}`, newest fir
 
 ## Personal access tokens
 
-For a script or bot that rolls as you, mint a personal access token from your 521 account. Give it `dice.write` to roll and `dice.read` to read your history, and send it the same way: `Authorization: Bearer <token>`. Its rolls go to your history like signed-in ones. A token without the scope a route needs gets a 401.
+For a script or bot that rolls as you, create a personal access token (PAT) on your 521 account with `dice.write` to roll and `dice.read` to read your history. The PAT (`521_pat_<id>_<secret>`) isn't sent to the dice service itself. Exchange it for a 5-minute access token and send that:
+
+```bash
+TOKEN=$(curl -s https://auth.<521 domain>/oauth/token \
+  -d grant_type=client_credentials -d client_id=<id> \
+  --data-urlencode client_secret="$PAT" -d scope='dice.read dice.write' | jq -r .access_token)
+curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{"expr":"1d20"}'
+```
+
+`<id>` is the ULID inside the PAT. Mint again when the token expires. Rolls made with it go to your history, as signed-in rolls do. A token without the scope a route needs gets a 401.
 
 ## Backends rolling for users
 
