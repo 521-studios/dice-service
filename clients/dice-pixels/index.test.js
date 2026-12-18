@@ -74,3 +74,60 @@ test('a failed connect attaches nothing', async () => {
   assert.equal(px.count('roll'), 0)
   assert.deepEqual(p.list(), [])
 })
+
+// A connect the test finishes by hand.
+function gate () {
+  let open; const p = new Promise(r => { open = r })
+  return { wait: () => p, open }
+}
+
+test('one reconnect at a time: a failed attempt reporting disconnected starts no other', async () => {
+  const px = new FakePixel(11)
+  const g = gate(); let n = 0
+  const { p } = setup(px, async () => { if (++n > 1) await g.wait() })
+  await p.pair()
+  px.emit('statusChanged', { status: 'disconnected' }) // starts reconnect #2
+  px.emit('statusChanged', { status: 'disconnected' }) // as repeatConnect's failed tries do
+  px.emit('statusChanged', { status: 'disconnected' })
+  assert.equal(n, 2)
+  g.open(); await new Promise(r => setImmediate(r))
+  px.emit('statusChanged', { status: 'disconnected' }) // a later drop reconnects again
+  assert.equal(n, 3)
+})
+
+test('a die forgotten while reconnecting is disconnected when the connect lands', async () => {
+  const px = new FakePixel(12)
+  const g = gate(); let n = 0
+  const { p, statuses } = setup(px, async () => { if (++n > 1) await g.wait() })
+  await p.pair()
+  px.emit('statusChanged', { status: 'disconnected' })
+  await p.forget('12')
+  px.closed = false
+  g.open(); await new Promise(r => setImmediate(r))
+  assert.equal(px.closed, true)
+  assert.deepEqual(statuses.map(s => s.status), ['disconnected'])
+})
+
+test('overlapping pairs of one die leave one set of listeners', async () => {
+  const px = new FakePixel(13)
+  const { p, rolls } = setup(px)
+  await Promise.all([p.pair(), p.pair()])
+  assert.equal(px.count('roll'), 1)
+  assert.equal(px.count('statusChanged'), 1)
+  px.emit('roll', 4)
+  assert.equal(rolls.length, 1)
+})
+
+test('a die can be forgotten while it is still pairing', async () => {
+  const px = new FakePixel(14)
+  const g = gate()
+  const { p } = setup(px, () => g.wait())
+  const pairing = p.pair()
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(p.list(), ['14'])
+  await p.forget('14')
+  px.closed = false
+  g.open(); await pairing
+  assert.equal(px.closed, true)
+  assert.equal(px.count('roll'), 0)
+})

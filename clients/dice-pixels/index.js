@@ -19,10 +19,23 @@ export function sidesOf (dieType) {
 // onStatus({pixel_id, status}): Pixels' status (connecting, ready,
 // disconnected ...). A die that drops is reconnected until forgotten.
 export function createPixels ({ onRoll = () => {}, onStatus = () => {}, lib = { requestPixel, repeatConnect } } = {}) {
-  const dice = new Map() // pixel_id -> {pixel, off}
+  const dice = new Map() // pixel_id -> {pixel, off, busy, gone}
+
+  // connect runs one repeatConnect per die at a time: a failed attempt
+  // inside it reports 'disconnected' too, which mustn't start another.
+  async function connect (d) {
+    d.busy = true
+    try {
+      await lib.repeatConnect(d.pixel)
+      if (d.gone) await d.pixel.disconnect?.() // forgotten while connecting
+    } finally {
+      d.busy = false
+    }
+  }
 
   function attach (pixel) {
     const id = String(pixel.pixelId)
+    const d = { pixel, busy: false, gone: false }
     const roll = face => onRoll({
       pixel_id: id,
       sides: sidesOf(pixel.dieType),
@@ -32,33 +45,40 @@ export function createPixels ({ onRoll = () => {}, onStatus = () => {}, lib = { 
     })
     const status = ({ status }) => {
       onStatus({ pixel_id: id, status })
-      if (status === 'disconnected') {
-        lib.repeatConnect(pixel).catch(() => onStatus({ pixel_id: id, status: 'lost' }))
+      if (status === 'disconnected' && !d.busy) {
+        connect(d).catch(() => { if (!d.gone) onStatus({ pixel_id: id, status: 'lost' }) })
       }
     }
+    d.off = () => {
+      d.gone = true
+      pixel.removeEventListener('roll', roll)
+      pixel.removeEventListener('statusChanged', status)
+    }
+    dice.get(id)?.off() // re-pairing the same die replaces its listeners
     pixel.addEventListener('roll', roll)
     pixel.addEventListener('statusChanged', status)
-    dice.set(id, {
-      pixel,
-      off: () => {
-        pixel.removeEventListener('roll', roll)
-        pixel.removeEventListener('statusChanged', status)
-      }
-    })
-    return id
+    dice.set(id, d)
+    return d
   }
 
   return {
-    // pair opens the browser's Bluetooth chooser (needs a user gesture).
+    // pair opens the browser's Bluetooth chooser (needs a user gesture). The
+    // die is attached first, so it's tracked (and forgettable) while it
+    // connects; a die that won't connect is dropped again.
     async pair () {
       const pixel = await lib.requestPixel()
-      const id = String(pixel.pixelId)
-      dice.get(id)?.off() // re-pairing the same die replaces its listeners
-      dice.delete(id)
-      await lib.repeatConnect(pixel)
-      attach(pixel)
-      return { pixel_id: id, sides: sidesOf(pixel.dieType), die_type: pixel.dieType, name: pixel.name }
+      const d = attach(pixel)
+      try {
+        await connect(d)
+      } catch (e) {
+        if (dice.get(String(pixel.pixelId)) === d) dice.delete(String(pixel.pixelId))
+        d.off()
+        throw e
+      }
+      return { pixel_id: String(pixel.pixelId), sides: sidesOf(pixel.dieType), die_type: pixel.dieType, name: pixel.name }
     },
+    // forget stops reconnecting and disconnects. A connect already in
+    // repeatConnect's backoff can't be cancelled; it disconnects on success.
     async forget (id) {
       const d = dice.get(String(id))
       if (!d) return
