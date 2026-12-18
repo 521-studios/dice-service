@@ -1,5 +1,5 @@
 // Package auth verifies the RS256 access tokens minted by the 521 OIDC issuer
-// (lets-roll today, auth-service after the cut-over). It was copied from
+// (auth-service in every deployed env). It was copied from
 // encounter-builder-api's verifier, which has been reviewed, and Identify adds
 // the dice service's rules: any 521 SPA token, PATs and service tokens.
 //
@@ -26,7 +26,7 @@ import (
 
 // Config configures a Verifier.
 type Config struct {
-	// Issuer is the OIDC issuer, e.g. https://lets-roll.staging.521studios.com.
+	// Issuer is the OIDC issuer, e.g. https://auth.staging.521studios.com.
 	// It is both the discovery base and the expected `iss` claim.
 	Issuer string
 	// JWKSURL overrides discovery (mainly for tests). Empty = discover from Issuer.
