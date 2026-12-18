@@ -59,7 +59,7 @@ func TestDiceBagSpecs(t *testing.T) {
 func TestSections(t *testing.T) {
 	r := mustRoll(t, "4d6d1 + 2 - 1d4", &Scripted{Faces: []int{3, 6, 1, 4, 2}})
 	want := []Section{
-		{Formula: "4d6", Value: 13, Tally: []int{6, 4, 3, 1}},
+		{Formula: "4d6", Value: 13, Tally: []int{6, 4, 3, 1}, Dropped: []int{3}},
 		{Formula: "2", Value: 2, Sign: "+"},
 		{Formula: "1d4", Value: 2, Tally: []int{2}, Sign: "-"},
 	}
@@ -70,7 +70,7 @@ func TestSections(t *testing.T) {
 
 func sectionEq(a, b Section) bool {
 	return a.Formula == b.Formula && a.Value == b.Value && a.Sign == b.Sign &&
-		slices.Equal(a.Tally, b.Tally) && a.Critical == b.Critical && a.Fumble == b.Fumble
+		slices.Equal(a.Tally, b.Tally) && slices.Equal(a.Dropped, b.Dropped) && a.Critical == b.Critical && a.Fumble == b.Fumble
 }
 
 func TestOptions(t *testing.T) {
@@ -79,29 +79,30 @@ func TestOptions(t *testing.T) {
 		faces []int
 		total int
 		tally []int
+		drop  []int // Dropped: tally indexes left out
 	}{
-		{"4d6 dh1", []int{3, 6, 1, 4}, 8, []int{6, 4, 3, 1}},
-		{"4d6 kl2", []int{3, 6, 1, 4}, 4, []int{6, 4, 3, 1}},
-		{"4d6 k2", []int{3, 6, 1, 4}, 10, []int{6, 4, 3, 1}},
-		{"4d6 d1 dh1", []int{3, 6, 1, 4}, 7, []int{6, 4, 3, 1}},
-		{"4d6 d1 k1", []int{3, 6, 1, 4}, 6, []int{6, 4, 3, 1}},
-		{"4d6 d1 kl1", []int{3, 6, 1, 4}, 3, []int{6, 4, 3, 1}},
-		{"2d20 kl1", []int{17, 4}, 4, []int{17, 4}},
+		{"4d6 dh1", []int{3, 6, 1, 4}, 8, []int{6, 4, 3, 1}, []int{0}},
+		{"4d6 kl2", []int{3, 6, 1, 4}, 4, []int{6, 4, 3, 1}, []int{0, 1}},
+		{"4d6 k2", []int{3, 6, 1, 4}, 10, []int{6, 4, 3, 1}, []int{2, 3}},
+		{"4d6 d1 dh1", []int{3, 6, 1, 4}, 7, []int{6, 4, 3, 1}, []int{0, 3}},
+		{"4d6 d1 k1", []int{3, 6, 1, 4}, 6, []int{6, 4, 3, 1}, []int{1, 2, 3}},
+		{"4d6 d1 kl1", []int{3, 6, 1, 4}, 3, []int{6, 4, 3, 1}, []int{0, 1, 3}},
+		{"2d20 kl1", []int{17, 4}, 4, []int{17, 4}, []int{0}},
 		// reroll: faces <= 2 are rerolled away and never reach the tally
-		{"2d6 r2", []int{1, 2, 5, 2, 3}, 8, []int{5, 3}},
+		{"2d6 r2", []int{1, 2, 5, 2, 3}, 8, []int{5, 3}, nil},
 		// explode chains: 6 → 6 → 2
-		{"1d6 e", []int{6, 6, 2}, 14, []int{6, 6, 2}},
-		{"2d6 e5", []int{5, 1, 3}, 9, []int{5, 3, 1}},
+		{"1d6 e", []int{6, 6, 2}, 14, []int{6, 6, 2}, nil},
+		{"2d6 e5", []int{5, 1, 3}, 9, []int{5, 3, 1}, nil},
 		// reroll applies to exploded dice too
-		{"1d6 e6 r1", []int{6, 1, 4}, 10, []int{6, 4}},
+		{"1d6 e6 r1", []int{6, 1, 4}, 10, []int{6, 4}, nil},
 		// target counts kept faces >= N
-		{"5d10 t8", []int{8, 10, 2, 7, 9}, 3, []int{10, 9, 8, 7, 2}},
-		{"5d10 t8 k2", []int{8, 10, 2, 7, 9}, 2, []int{10, 9, 8, 7, 2}},
-		{"3d6 t1", []int{1, 1, 1}, 3, []int{1, 1, 1}},
+		{"5d10 t8", []int{8, 10, 2, 7, 9}, 3, []int{10, 9, 8, 7, 2}, nil},
+		{"5d10 t8 k2", []int{8, 10, 2, 7, 9}, 2, []int{10, 9, 8, 7, 2}, []int{2, 3, 4}},
+		{"3d6 t1", []int{1, 1, 1}, 3, []int{1, 1, 1}, nil},
 	} {
 		r := mustRoll(t, tc.expr, &Scripted{Faces: tc.faces})
-		if r.Total != tc.total || !slices.Equal(r.Sections[0].Tally, tc.tally) {
-			t.Errorf("%s: total %d tally %v, want %d %v", tc.expr, r.Total, r.Sections[0].Tally, tc.total, tc.tally)
+		if s := r.Sections[0]; r.Total != tc.total || !slices.Equal(s.Tally, tc.tally) || !slices.Equal(s.Dropped, tc.drop) {
+			t.Errorf("%s: total %d tally %v dropped %v, want %d %v %v", tc.expr, r.Total, s.Tally, s.Dropped, tc.total, tc.tally, tc.drop)
 		}
 	}
 }

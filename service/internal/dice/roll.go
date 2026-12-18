@@ -19,6 +19,7 @@ type Section struct {
 	Formula  string `json:"formula"`
 	Value    int    `json:"value"`
 	Tally    []int  `json:"tally,omitempty"`
+	Dropped  []int  `json:"dropped,omitempty"` // indexes into Tally not counted in Value
 	Sign     string `json:"sign,omitempty"`
 	Critical bool   `json:"critical,omitempty"`
 	Fumble   bool   `json:"fumble,omitempty"`
@@ -124,12 +125,19 @@ func (d *Dice) roll(src Source) (s Section, ok bool) {
 	slices.SortFunc(faces, func(a, b int) int { return b - a })
 	tally := slices.Clone(faces)
 
-	kept := faces[d.DropHigh : len(faces)-d.Drop]
+	lo, hi := d.DropHigh, len(faces)-d.Drop
 	if d.Keep > 0 {
-		kept = kept[:d.Keep]
+		hi = lo + d.Keep
 	}
 	if d.KeepLow > 0 {
-		kept = kept[len(kept)-d.KeepLow:]
+		lo = hi - d.KeepLow
+	}
+	kept := faces[lo:hi]
+	var dropped []int
+	for i := range faces {
+		if i < lo || i >= hi {
+			dropped = append(dropped, i)
+		}
 	}
 	v := 0
 	for _, f := range kept {
@@ -141,5 +149,5 @@ func (d *Dice) roll(src Source) (s Section, ok bool) {
 			v += f
 		}
 	}
-	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally, natural: natural}, true
+	return Section{Formula: fmt.Sprintf("%dd%d", d.Count, d.Sides), Value: v, Tally: tally, Dropped: dropped, natural: natural}, true
 }

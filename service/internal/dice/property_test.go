@@ -218,3 +218,30 @@ func TestPropertyKeep(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Dropped marks exactly the faces left out of Value: the rest sum to it.
+func TestPropertyDroppedSumsToValue(t *testing.T) {
+	src := Seeded(17)
+	err := quick.Check(func(seed int64) bool {
+		d := genDice(rand.New(rand.NewSource(seed)))
+		d.Target = 0
+		s, ok := d.roll(src)
+		if !ok {
+			return true
+		}
+		sum := 0
+		for i, f := range s.Tally {
+			if !slices.Contains(s.Dropped, i) {
+				sum += f
+			}
+		}
+		if sum != s.Value {
+			t.Logf("%+v: tally %v dropped %v value %d", d, s.Tally, s.Dropped, s.Value)
+			return false
+		}
+		return true
+	}, quickCfg)
+	if err != nil {
+		t.Error(err)
+	}
+}
