@@ -127,7 +127,19 @@ test('a die can be forgotten while it is still pairing', async () => {
   assert.deepEqual(p.list(), ['14'])
   await p.forget('14')
   px.closed = false
-  g.open(); await pairing
+  g.open(); await assert.rejects(pairing, /forgotten while pairing/)
   assert.equal(px.closed, true)
   assert.equal(px.count('roll'), 0)
+})
+
+test('re-pairing during a reconnect leaves the die connected', async () => {
+  const px = new FakePixel(15)
+  const g = gate(); let n = 0
+  const { p } = setup(px, async () => { if (++n === 2) await g.wait() })
+  await p.pair()
+  px.emit('statusChanged', { status: 'disconnected' }) // old entry reconnecting
+  await p.pair() // new entry replaces it
+  g.open(); await new Promise(r => setImmediate(r))
+  assert.notEqual(px.closed, true)
+  assert.deepEqual(p.list(), ['15'])
 })

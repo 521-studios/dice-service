@@ -27,7 +27,7 @@ export function createPixels ({ onRoll = () => {}, onStatus = () => {}, lib = { 
     d.busy = true
     try {
       await lib.repeatConnect(d.pixel)
-      if (d.gone) await d.pixel.disconnect?.() // forgotten while connecting
+      if (!dice.has(d.id)) await d.pixel.disconnect?.() // forgotten while connecting (not re-paired)
     } finally {
       d.busy = false
     }
@@ -35,7 +35,7 @@ export function createPixels ({ onRoll = () => {}, onStatus = () => {}, lib = { 
 
   function attach (pixel) {
     const id = String(pixel.pixelId)
-    const d = { pixel, busy: false, gone: false }
+    const d = { id, pixel, busy: false, gone: false }
     const roll = face => onRoll({
       pixel_id: id,
       sides: sidesOf(pixel.dieType),
@@ -75,6 +75,7 @@ export function createPixels ({ onRoll = () => {}, onStatus = () => {}, lib = { 
         d.off()
         throw e
       }
+      if (!dice.has(String(pixel.pixelId))) throw new Error('dice-pixels: forgotten while pairing')
       return { pixel_id: String(pixel.pixelId), sides: sidesOf(pixel.dieType), die_type: pixel.dieType, name: pixel.name }
     },
     // forget stops reconnecting and disconnects. A connect already in
