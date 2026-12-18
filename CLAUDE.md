@@ -16,6 +16,7 @@ service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
 service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
 service/internal/stats   chi-squared, G, KS, runs, autocorrelation (CI battery and the daily fairness job)
+clients/dice-pixels     @521studios/dice-pixels: pair Pixels (Web Bluetooth), reconnect, emit {pixel_id, sides, face, battery}; no network. pixels-web-connect pinned to 1.3.1 (its source repo is gone; 521-architect #50) and imported only here. `npm test` (node --test)
 terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm, fairness function/bucket/schedule/alarm (grants in 521-infra's dice-service-deploy module)
 docs/                    build-your-own-client.md, rotate-origin-verify.md, fairness-data.md (export format)
 .reviewers/              review-loop roster (Go set from party-treasure-api, plus dice-correctness-reviewer)

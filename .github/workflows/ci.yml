@@ -45,3 +45,17 @@ jobs:
 
       - name: fuzz (structured formulas)
         run: go test ./internal/dice -run '^$' -fuzz=FuzzStructured -fuzztime=30s
+
+  dice-pixels:
+    name: dice-pixels (node --test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/dice-pixels
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
