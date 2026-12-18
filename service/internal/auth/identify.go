@@ -37,9 +37,9 @@ type Rules struct {
 }
 
 // Identifier holds the verifiers Identify checks tokens with. Users and
-// services can have different issuers (until the auth cut-over, production
-// SPAs sign in at lets-roll while service tokens come from auth-service). A
-// nil verifier refuses that kind of credential.
+// services can have different issuers (SVC_OIDC_ISSUER), though every
+// deployed env now uses auth-service for both. A nil verifier refuses that
+// kind of credential.
 type Identifier struct {
 	Users    *Verifier // SPA and PAT tokens
 	Services *Verifier // client-credentials tokens
