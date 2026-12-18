@@ -15,6 +15,8 @@ curl -s https://<521 host>/api/dice/roll -H 'Content-Type: application/json' \
 {"label":"Damage","total":12,"sections":[{"formula":"2d6","value":9,"tally":[5,4]},{"formula":"3","value":3,"sign":"+"}],"source":"csprng","roll_id":"01J…"}
 ```
 
+A section's `tally` is every face rolled, highest first. When a keep or drop leaves some out of `value`, `dropped` lists their indexes into `tally`: `4d6d1` might give `"value":10,"tally":[4,3,3,2],"dropped":[3]`.
+
 Notation is DiceBag's, with dice up to d1000:
 
 | Option | Meaning | Example |
