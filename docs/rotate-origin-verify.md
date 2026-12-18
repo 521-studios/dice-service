@@ -31,19 +31,39 @@ Production is Devon's to run, as is the prod infra-frontend apply. Use
    The plan shows only the dice origins' custom header (sensitive) changing on those distributions.
    Edges pick up the new value over a few minutes, and both values pass meanwhile.
 
-4. **Check** that `curl -s -o /dev/null -w '%{http_code}\n' https://<lets-roll domain>/api/dice/healthz` gives 200.
+4. **Wait for every distribution, then check.** A 200 alone proves nothing here: the Lambda accepts both values, so it
+   passes whichever one an edge sends. Wait until each distribution that mounts `/api/dice/*` reports Deployed:
+   ```
+   for host in <lets-roll domain> <EB domain> <PT domain>; do  # substitute the real hosts
+     id=$(aws cloudfront list-distributions --output text \
+       --query "DistributionList.Items[?Aliases.Items && contains(Aliases.Items, '$host')].Id")
+     aws cloudfront wait distribution-deployed --id "$id"
+     curl -s -o /dev/null -w "$host %{http_code}\n" "https://$host/api/dice/healthz"
+   done
+   ```
+   Every host should print 200. Once a distribution is Deployed, its edges send the new value.
 
 The old value stays accepted until the next rotation pushes it out of `AWSPREVIOUS`.
 
 ## If the old value leaked
 
-After step 4, drop its label and reload again (step 2), so only the new value passes:
-```
-old=$(aws secretsmanager list-secret-version-ids --secret-id dice-service/$env/origin-verify \
-  --query "Versions[?contains(VersionStages,'AWSPREVIOUS')].VersionId" --output text)
-aws secretsmanager update-secret-version-stage --secret-id dice-service/$env/origin-verify \
-  --version-stage AWSPREVIOUS --remove-from-version-id "$old"
-```
+Do this only after step 4 has seen every distribution Deployed.
+
+1. **Drop the old value's label:**
+   ```
+   old=$(aws secretsmanager list-secret-version-ids --secret-id dice-service/$env/origin-verify \
+     --query "Versions[?contains(VersionStages,'AWSPREVIOUS')].VersionId" --output text)
+   aws secretsmanager update-secret-version-stage --secret-id dice-service/$env/origin-verify \
+     --version-stage AWSPREVIOUS --remove-from-version-id "$old"
+   ```
+2. **Reload the Lambda** (step 2). Until it reloads, instances still accept the old value.
+3. **Run step 4's loop again.** Now a 200 proves the edge sends the new value.
+4. **If any host gives 403**, an edge still sends the old value. Put the label back, reload (step 2) again, then find
+   out why that distribution didn't switch:
+   ```
+   aws secretsmanager update-secret-version-stage --secret-id dice-service/$env/origin-verify \
+     --version-stage AWSPREVIOUS --move-to-version-id "$old"
+   ```
 
 ## Staging
 
