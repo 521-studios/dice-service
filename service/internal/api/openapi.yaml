@@ -93,7 +93,8 @@ components:
       properties:
         formula: {type: string, description: "NdM without options, or the constant"}
         value: {type: integer}
-        tally: {type: array, items: {type: integer}, description: The faces kept}
+        tally: {type: array, items: {type: integer}, description: Every face rolled, highest first}
+        dropped: {type: array, items: {type: integer}, description: Indexes into tally of the faces a keep or drop left out of value}
         sign: {type: string, enum: ["+", "-", "*", "/"]}
         critical: {type: boolean}
         fumble: {type: boolean}
