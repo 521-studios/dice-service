@@ -31,7 +31,7 @@ type Config struct {
 	Issuer string
 	// JWKSURL overrides discovery (mainly for tests). Empty = discover from Issuer.
 	JWKSURL string
-	// HTTPClient is used for discovery + JWKS fetch. nil = http.DefaultClient.
+	// HTTPClient is used for discovery + JWKS fetch. nil = one that times out after fetchTimeout.
 	HTTPClient *http.Client
 }
 
@@ -51,6 +51,11 @@ type Verifier struct {
 	interim    jwk.Set // held by sem; used while cache is empty (fetchKeys)
 }
 
+// fetchTimeout bounds every fetch from the provider. The cache's background
+// refresh has no other deadline, and while it hangs, cache.Get waits for it
+// whatever the request's ctx says.
+const fetchTimeout = 3 * time.Second
+
 // NewVerifier returns a Verifier for the issuer. With Config.JWKSURL set it
 // registers that URL directly (tests); otherwise it discovers the JWKS from the
 // issuer.
@@ -67,7 +72,7 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{Timeout: fetchTimeout}
 	}
 	// The JWKS cache's background refresh goroutine lives for the ctx passed to
 	// NewCache. Callers hand us a short startup-timeout ctx, which would kill that
@@ -217,8 +222,6 @@ func (v *Verifier) fetchKeys(ctx context.Context) (jwk.Set, error) {
 }
 
 func fetchJWKS(ctx context.Context, client *http.Client, url string) (jwk.Set, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
