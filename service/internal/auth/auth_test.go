@@ -32,6 +32,7 @@ type testProvider struct {
 	down        atomic.Bool   // discovery 503s while set
 	stall       chan struct{} // if non-nil, discovery blocks until closed
 	discoveries atomic.Int32  // discovery requests served
+	refuseKeys  atomic.Int32  // this many key requests get a 429
 }
 
 func newTestProvider(t *testing.T) *testProvider {
@@ -74,6 +75,10 @@ func newTestProvider(t *testing.T) *testProvider {
 		})
 	})
 	mux.HandleFunc("/oauth/discovery/keys", func(w http.ResponseWriter, r *http.Request) {
+		if tp.refuseKeys.Add(-1) >= 0 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(pubSet)
 	})
 	tp.server = httptest.NewServer(mux)
@@ -227,6 +232,57 @@ func TestNewVerifier_RecoversAfterStartupDiscoveryDown(t *testing.T) {
 	}
 	if got.Subject() != "42" {
 		t.Fatalf("subject = %q, want 42", got.Subject())
+	}
+}
+
+// jwje: one refused key fetch at startup used to fail every request after it.
+func TestVerify_KeyFetchRefused(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		refuse int32
+		want   error
+	}{
+		{"at startup and once more", 2, nil},
+		{"every time", 1000, ErrUnavailable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tp := newTestProvider(t)
+			defer tp.close()
+			tp.refuseKeys.Store(c.refuse)
+			v := tp.verifier(t)
+			raw := tp.mint(t, nil)
+			if _, err := v.Verify(context.Background(), raw); !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+			// Once it has keys it keeps them.
+			tp.refuseKeys.Store(1000)
+			if _, err := v.Verify(context.Background(), raw); !errors.Is(err, c.want) {
+				t.Fatalf("second: got %v, want %v", err, c.want)
+			}
+		})
+	}
+}
+
+// A provider that accepts the connection and never answers. The caller's ctx has
+// no deadline here, as in the cache's background refresh, so only the client's
+// own timeout can end the fetch.
+func TestNewVerifier_HungProviderTimesOut(t *testing.T) {
+	stall := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stall }))
+	defer srv.Close()
+	defer close(stall)
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewVerifier(context.Background(), Config{Issuer: srv.URL, JWKSURL: srv.URL})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * fetchTimeout):
+		t.Fatal("the key fetch has no timeout")
 	}
 }
 
