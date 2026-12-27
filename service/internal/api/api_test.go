@@ -111,8 +111,8 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 19 {
-		t.Errorf("found %d operations in openapi.yaml, want 19: update this test with the spec", n)
+	if n != 20 {
+		t.Errorf("found %d operations in openapi.yaml, want 20: update this test with the spec", n)
 	}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))
@@ -122,7 +122,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 }
 
 // Each route identifies its caller with its own rules (a PAT's scope
-// differs: dice.write to roll and manage devices, dice.read for history), and newServer wires
+// differs: dice.write to roll and manage devices, dice.read for history and luck), and newServer wires
 // the two from Auth.
 func TestRouteRules(t *testing.T) {
 	roll, read := auth.Rules{PATScope: "dice.write"}, auth.Rules{PATScope: "dice.read"}
@@ -139,8 +139,9 @@ func TestRouteRules(t *testing.T) {
 	serve(s, "POST", "/api/dice/roll", `{"expr":"1d6"}`)
 	serve(s, "GET", "/api/dice/rolls", "")
 	serve(s, "GET", "/api/dice/devices", "")
-	if strings.Join(got, ",") != "dice.write,dice.read,dice.write" {
-		t.Errorf("rules used: %v, want roll, read, then roll's for devices", got)
+	serve(s, "GET", "/api/dice/luck", "")
+	if strings.Join(got, ",") != "dice.write,dice.read,dice.write,dice.read" {
+		t.Errorf("rules used: %v, want roll, read, then roll's for devices and read's for luck", got)
 	}
 }
 

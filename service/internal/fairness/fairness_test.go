@@ -136,6 +136,32 @@ func TestSequenceFlush(t *testing.T) {
 	}
 }
 
+// DynamoDB refuses an expression over 4 KB, which would lose the whole roll.
+func TestCountManyFaces(t *testing.T) {
+	db, n := &fakeDB{}, 0
+	dice := make([]Die, 1000)
+	for i := range dice {
+		dice[i] = Die{1000, i + 1, CSPRNG, ""}
+	}
+	if err := New(db, "t", "inst").count(context.Background(), "2026-12-17", dice); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, u := range db.updates {
+		if e := aws.ToString(u.UpdateExpression); len(e) > 4096 {
+			t.Errorf("a %d-byte expression", len(e))
+		}
+		c, _ := strconv.Atoi(s(u.ExpressionAttributeValues[":n"]))
+		n += c
+		for k := range u.ExpressionAttributeValues {
+			seen[k] = true
+		}
+	}
+	if n != 1000 || len(seen) != 1001 {
+		t.Errorf("counted %d dice and %d faces, want 1000 of each", n, len(seen)-1)
+	}
+}
+
 func TestCountError(t *testing.T) {
 	at := time.Now()
 	db := &fakeDB{err: errors.New("throttled")}
