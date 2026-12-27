@@ -4,6 +4,7 @@
 // Pixel only under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
 // instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
 // uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
+// Each user's own counts (luck.go) are separate, and the job never reads them.
 package fairness
 
 import (
@@ -11,6 +12,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,11 +132,15 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 	}
 	for pk, faces := range groups {
 		if err := r.add(ctx, pk, "DAY#"+day, faces); err != nil {
-			return err
+			return fmt.Errorf("fairness: count %s: %w", pk, err)
 		}
 	}
 	return nil
 }
+
+// facesPerUpdate keeps an update expression under DynamoDB's 4 KB limit: a
+// face takes up to 14 bytes of it.
+const facesPerUpdate = 250
 
 // add adds faces (face: times rolled) to one item's counts.
 func (r *Recorder) add(ctx context.Context, pk, sk string, faces map[int]int) error {
@@ -143,26 +149,28 @@ func (r *Recorder) add(ctx context.Context, pk, sk string, faces map[int]int) er
 		keys = append(keys, f)
 	}
 	sort.Ints(keys)
-	adds := []string{"n :n"}
-	vals := map[string]types.AttributeValue{}
-	total := 0
-	for _, f := range keys {
-		adds = append(adds, fmt.Sprintf("f%d :f%d", f, f))
-		vals[fmt.Sprintf(":f%d", f)] = num(faces[f])
-		total += faces[f]
-	}
-	vals[":n"] = num(total)
-	_, err := r.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName: aws.String(r.table),
-		Key: map[string]types.AttributeValue{
-			"pk": &types.AttributeValueMemberS{Value: pk},
-			"sk": &types.AttributeValueMemberS{Value: sk},
-		},
-		UpdateExpression:          aws.String("ADD " + strings.Join(adds, ", ")),
-		ExpressionAttributeValues: vals,
-	})
-	if err != nil {
-		return fmt.Errorf("fairness: count %s: %w", strings.SplitN(pk, "#", 2)[0], err)
+	for chunk := range slices.Chunk(keys, facesPerUpdate) {
+		adds := []string{"n :n"}
+		vals := map[string]types.AttributeValue{}
+		total := 0
+		for _, f := range chunk {
+			adds = append(adds, fmt.Sprintf("f%d :f%d", f, f))
+			vals[fmt.Sprintf(":f%d", f)] = num(faces[f])
+			total += faces[f]
+		}
+		vals[":n"] = num(total)
+		_, err := r.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName: aws.String(r.table),
+			Key: map[string]types.AttributeValue{
+				"pk": &types.AttributeValueMemberS{Value: pk},
+				"sk": &types.AttributeValueMemberS{Value: sk},
+			},
+			UpdateExpression:          aws.String("ADD " + strings.Join(adds, ", ")),
+			ExpressionAttributeValues: vals,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -51,11 +51,11 @@ curl -s 'https://<521 host>/api/dice/rolls?limit=20' -H "Authorization: Bearer $
 
 This returns `{"rolls":[{"roll_id","at","result"}…],"next":"…"}`, newest first. Pass `next` as `?before=` for the next page. A page can come back short and still have a `next`, so keep going until `next` is absent.
 
-`GET /api/dice/luck`, with the same token, says how lucky you've been: for each die size, how often each face came up, your average against the expected one, and, once you have 5 times as many rolls as sides, roughly what share of players would have a lower average. It counts digital dice only, from when we started counting. It's luck, not a fairness test: everyone's dice come from the same generator, and some players will look very lucky or unlucky by chance. Whether the dice are fair is in the [fairness stats](#fairness-stats).
+`GET /api/dice/luck`, with the same token, says how lucky you've been: for each die size, how often each face came up, your average against the expected one, and, once you've rolled that die 5 times as often as it has sides, roughly what share of players would have a lower average. It counts digital dice only, from when we started counting. It's luck, not a fairness test: everyone's dice come from the same generator, and some players will look very lucky or unlucky by chance. Whether the dice are fair is in the [fairness stats](#fairness-stats).
 
 ## Personal access tokens
 
-For a script or bot that rolls as you, create a personal access token (PAT) on your 521 account with `dice.write` to roll and `dice.read` to read your history. The PAT (`521_pat_<id>_<secret>`) isn't sent to the dice service itself. Exchange it for a 5-minute access token and send that:
+For a script or bot that rolls as you, create a personal access token (PAT) on your 521 account with `dice.write` to roll and `dice.read` to read your history and luck. The PAT (`521_pat_<id>_<secret>`) isn't sent to the dice service itself. Exchange it for a 5-minute access token and send that:
 
 ```bash
 TOKEN=$(curl -s https://auth.<521 domain>/oauth/token \

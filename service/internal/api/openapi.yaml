@@ -14,7 +14,7 @@ components:
     user:
       type: http
       scheme: bearer
-      description: A 521 sign-in token, or a personal access token (aud dice-<env>-api; dice.write to roll, dice.read for history). Authorization Bearer, or X-Access-Token.
+      description: A 521 sign-in token, or a personal access token (aud dice-<env>-api; dice.write to roll, dice.read for your history and luck). Authorization Bearer, or X-Access-Token.
     service:
       type: apiKey
       in: header
@@ -198,7 +198,7 @@ components:
         luckier_than_pct:
           type: number
           description: >-
-            Roughly what share of players with this many rolls would have a lower average, where rolling
+            Roughly what share of players who had rolled this die as often would have a lower average, where rolling
             high is lucky. 50 is ordinary. Absent until n is 5 times the sides.
         tests:
           type: object
@@ -248,7 +248,7 @@ paths:
       security: [{user: []}]
       responses:
         "200":
-          description: One entry per die size you've rolled, smallest first
+          description: One entry per die size you've rolled (d2 up), smallest first
           content:
             application/json:
               schema:

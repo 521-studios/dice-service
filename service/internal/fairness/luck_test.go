@@ -5,8 +5,10 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/521studios/dice-service/internal/stats"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -55,6 +57,11 @@ func TestLuck(t *testing.T) {
 	if !slices.Equal(lucky.Faces, []int{0, 0, 10, 10, 10, 30}) || lucky.Average != 5 || lucky.LuckierThanPct == nil || *lucky.LuckierThanPct < 99.99 {
 		t.Errorf("lucky d6: %+v", lucky)
 	}
+	chi, chiP := stats.ChiSquared(lucky.Faces)
+	ks, ksP := stats.KS(lucky.Faces)
+	if want := (LuckTests{Test{chi, chiP}, Test{ks, ksP}}); lucky.Tests == nil || *lucky.Tests != want {
+		t.Errorf("tests %+v, want %+v", lucky.Tests, want)
+	}
 	if few.N != 1 || few.Average != 1 || few.LuckierThanPct != nil || few.Tests != nil {
 		t.Errorf("one d20: %+v", few)
 	}
@@ -73,9 +80,10 @@ func TestLuck(t *testing.T) {
 	for name, db := range map[string]*fakeDB{
 		"query fails": {err: errors.New("throttled")},
 		"bad key":     {pages: []*dynamodb.QueryOutput{{Items: []map[string]types.AttributeValue{item("LUCK#dx", 1)}}}},
+		"bad count":   {pages: []*dynamodb.QueryOutput{{Items: []map[string]types.AttributeValue{{"pk": sv("USER#alice"), "sk": sv("LUCK#d6"), "f1": sv("x")}}}}},
 	} {
-		if _, err := New(db, "t", "inst").Luck(context.Background(), "alice"); err == nil {
-			t.Errorf("%s: no error", name)
+		if _, err := New(db, "t", "inst").Luck(context.Background(), "alice"); err == nil || strings.Contains(err.Error(), "alice") {
+			t.Errorf("%s: %v, want an error that doesn't name the user", name, err)
 		}
 	}
 }

@@ -24,7 +24,7 @@ type Luck struct {
 	Faces    []int   `json:"faces"`
 	Average  float64 `json:"average"`
 	Expected float64 `json:"expected_average"`
-	// Absent under 5 rolls per side, as the daily job's tests are.
+	// Absent while n is under 5 times the sides, as the daily job's tests are.
 	LuckierThanPct *float64   `json:"luckier_than_pct,omitempty"`
 	Tests          *LuckTests `json:"tests,omitempty"`
 }
@@ -50,13 +50,13 @@ func (r *Recorder) RecordLuck(ctx context.Context, sub string, dice []Die) error
 	}
 	for sides, faces := range groups {
 		if err := r.add(ctx, "USER#"+sub, luckPrefix+strconv.Itoa(sides), faces); err != nil {
-			return err
+			return fmt.Errorf("fairness: count luck d%d: %w", sides, err)
 		}
 	}
 	return nil
 }
 
-// Luck is sub's counts for every die size they've rolled, smallest first.
+// Luck is sub's counts for every die size they've rolled (d2 up), smallest first.
 func (r *Recorder) Luck(ctx context.Context, sub string) ([]Luck, error) {
 	in := &dynamodb.QueryInput{
 		TableName:              aws.String(r.table),
@@ -78,8 +78,8 @@ func (r *Recorder) Luck(ctx context.Context, sub string) ([]Luck, error) {
 				return nil, fmt.Errorf("fairness: luck: %w", err)
 			}
 			faces, err := dayFaces(it, sides)
-			if err != nil {
-				return nil, err
+			if err != nil { // its text names the user, so it isn't passed on
+				return nil, fmt.Errorf("fairness: luck d%d: bad count", sides)
 			}
 			all = append(all, luck(faces, sides))
 		}
