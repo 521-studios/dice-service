@@ -214,6 +214,12 @@ func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, owner, via 
 			return false
 		}
 	}
+	// Only rolls the user sees count toward their luck.
+	if owner != "" && s.fair != nil {
+		if err := s.fair.RecordLuck(ctx, owner, c.dice); err != nil {
+			log.Printf("roll: %v", err)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write(append(body, '\n')); err != nil {
 		log.Printf("roll: write: %v", err)

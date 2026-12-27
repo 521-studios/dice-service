@@ -111,8 +111,8 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 19 {
-		t.Errorf("found %d operations in openapi.yaml, want 19: update this test with the spec", n)
+	if n != 20 {
+		t.Errorf("found %d operations in openapi.yaml, want 20: update this test with the spec", n)
 	}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))

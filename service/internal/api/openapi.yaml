@@ -181,6 +181,31 @@ components:
         n: {type: integer}
         faces: {type: array, items: {type: integer}}
         tests: {type: object}
+    Luck:
+      type: object
+      description: >-
+        How your digital dice of one size have fallen, over every roll made while signed in, or for you
+        by an app, since we started counting. Physical dice aren't in it. This is luck, not a fairness test:
+        everyone's digital dice come from the same generator, and with many players some will look very
+        lucky or unlucky by chance. Whether the generator is fair is at /api/dice/fairness.
+      required: [sides, n, faces, average, expected_average]
+      properties:
+        sides: {type: integer}
+        n: {type: integer}
+        faces: {type: array, items: {type: integer}, description: "Times each face came up, from 1"}
+        average: {type: number}
+        expected_average: {type: number}
+        luckier_than_pct:
+          type: number
+          description: >-
+            Roughly what share of players with this many rolls would have a lower average, where rolling
+            high is lucky. 50 is ordinary. Absent until n is 5 times the sides.
+        tests:
+          type: object
+          description: How unusual your spread of faces is, whether high or low. A small p is rare luck. Absent until n is 5 times the sides.
+          properties:
+            chi_squared: {type: object, properties: {stat: {type: number}, p: {type: number}}}
+            ks: {type: object, properties: {stat: {type: number}, p: {type: number}}}
     Error:
       type: object
       required: [error]
@@ -217,6 +242,23 @@ paths:
           headers: {Retry-After: {schema: {type: integer}}}
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "500": {description: Try again. Sign-in is briefly unavailable, or a signed-in roll couldn't be saved (its result is not returned)., content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/luck:
+    get:
+      summary: How lucky your digital dice have been
+      security: [{user: []}]
+      responses:
+        "200":
+          description: One entry per die size you've rolled, smallest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dice]
+                properties:
+                  dice: {type: array, items: {$ref: "#/components/schemas/Luck"}}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.read, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/rolls:
     get:
       summary: Your roll history, newest first (90 days)

@@ -308,6 +308,20 @@ func TestDoneOnRollError(t *testing.T) {
 type fakeRecorder struct {
 	got       [][]fairness.Die
 	deviceErr error
+	luck      map[string][]fairness.Die // by user
+	luckErr   error
+}
+
+func (f *fakeRecorder) RecordLuck(_ context.Context, sub string, d []fairness.Die) error {
+	if f.luck == nil {
+		f.luck = map[string][]fairness.Die{}
+	}
+	f.luck[sub] = append(f.luck[sub], d...)
+	return f.luckErr
+}
+
+func (f *fakeRecorder) Luck(_ context.Context, sub string) ([]fairness.Luck, error) {
+	return []fairness.Luck{{Sides: 6, N: len(sub)}}, f.luckErr
 }
 
 // Device answers with sides faces, so a test can see which die was asked for.

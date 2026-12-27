@@ -9,6 +9,7 @@ service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; rout
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served); page/ is the public /dice/fairness page (embedded; no dependencies, CSP 'self')
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/fairness every die the RNG rolls (physical dice never: Devon, 2026-12-27; a named Pixel only has its owner-only DEVSTATS#): STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot, history.json series + exports, FAIRNESS_ALARM; read.go serves them to the public GET /api/dice/fairness… routes (5-min instance cache)
+service/internal/fairness/luck.go per-user digital face counts, USER#<sub>/LUCK#d<sides> (no ttl), for GET /api/dice/luck. Always worded as luck, never fairness; never in the public stats (Devon, 2026-12-27)
 service/internal/history per-user roll history (USER#<sub>/ROLL#<roll_id>, 90-day ttl)
 service/internal/devices Pixels registry: DEVICE#<pixel_id>/DEVICE (owner, sides; the lock a roll's device_id is checked against) + USER#<sub>/DEVICE#<pixel_id>, written in one transaction; Seen (last_seen, battery) from the webhook; Bind (binding: {app, game_id, character_id}) on the user row
 service/internal/hooks   Pixels app webhook tokens: HOOK#<sha256>/HOOK (owner) + USER#<sub>/HOOK (hash, created_at); the token is never stored
