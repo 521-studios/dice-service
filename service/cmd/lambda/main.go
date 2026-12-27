@@ -203,5 +203,5 @@ func letsRoll(ctx context.Context, sm *secretsmanager.Client) api.Forwarder {
 	return forward.LetsRoll{URL: url, Client: client, Token: forward.ClientCredentials{
 		TokenURL: strings.TrimSuffix(issuer, "/") + "/oauth/token", ClientID: c.ClientID, ClientSecret: c.ClientSecret,
 		Scope: "lr:pixel-roll", Client: &http.Client{Timeout: 5 * time.Second},
-	}.Token}
+	}.Cached()}
 }
