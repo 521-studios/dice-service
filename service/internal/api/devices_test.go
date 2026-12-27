@@ -220,8 +220,9 @@ func TestDeviceFairness(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d", tc.name, rec.Code, rec.Body, tc.code)
 		}
 		if tc.code == 200 {
-			if got, want := strings.TrimSpace(rec.Body.String()), `{"pixel_id":"px20","sides":20,"n":4,"faces":[0`; !strings.HasPrefix(got, want) {
-				t.Errorf("body %s, want %s...", got, want)
+			want := `{"pixel_id":"px20","sides":20,"n":4,"faces":[0` + strings.Repeat(",0", 19) + `]}`
+			if got := strings.TrimSpace(rec.Body.String()); got != want {
+				t.Errorf("body %s, want %s", got, want)
 			}
 		}
 	}

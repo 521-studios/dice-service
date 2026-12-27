@@ -310,7 +310,7 @@ type fakeRecorder struct {
 	deviceErr error
 }
 
-// Device answers with the id's length as n, so a test can see what was asked.
+// Device answers with sides faces, so a test can see which die was asked for.
 func (f *fakeRecorder) Device(_ context.Context, id string, sides int) (fairness.Counts, error) {
 	return fairness.Counts{N: len(id), Faces: make([]int, sides)}, f.deviceErr
 }

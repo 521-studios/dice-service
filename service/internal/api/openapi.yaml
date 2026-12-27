@@ -173,7 +173,7 @@ components:
       type: object
       description: >-
         Every roll that named this die, up to now, including any from before you registered it.
-        faces and tests are as in FairnessSnapshot; tests is absent until there are 5 rolls per face.
+        faces and tests are as in FairnessSnapshot; tests is absent until n is 5 times the sides, and always for a d1.
       required: [pixel_id, sides, n, faces]
       properties:
         pixel_id: {type: string}

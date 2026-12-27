@@ -82,7 +82,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" \
 `device_id` is optional, but with it the face is checked and counted against that die. To use one, register the die to yourself first (a sign-in token, or a PAT with `dice.write`):
 - `POST /api/dice/devices` with `{"pixel_id","sides","name"}` registers it. Doing it again with the same sides returns it unchanged, so it's safe on every start. A die someone else has registered is a 409 until they release it.
 - `GET /api/dice/devices` lists yours, `PATCH /api/dice/devices/<pixel_id>` with `{"name"}` renames one, and `DELETE /api/dice/devices/<pixel_id>` releases it.
-- `GET /api/dice/devices/<pixel_id>/fairness` says whether it rolls fair so far: its face counts, and from 5 rolls per face the same tests as the [public stats](#fairness-stats). Only you can see it.
+- `GET /api/dice/devices/<pixel_id>/fairness` says whether it rolls fair so far: its face counts and, once it has 5 times as many rolls as sides, the same tests as the [public stats](#fairness-stats). Only you can see it.
 
 A roll that names a device must come from its owner (or a backend's `on_behalf_of` the owner), with `die` equal to its sides. Otherwise it's a 400, or a 403 if the die is someone else's. We can't verify a physical face, so physical dice are always counted as self-reported, apart from the quantum and csprng stats.
 
