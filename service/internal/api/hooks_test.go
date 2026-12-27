@@ -276,7 +276,7 @@ func TestPixelsWebhook(t *testing.T) {
 		if len(h.puts) != 1 || h.puts[0].sub != "alice" || h.puts[0].rec.Via != "pixels-app" {
 			t.Errorf("%s: history %+v", tc.name, h.puts)
 		}
-		if len(fr.got) != 1 || len(fr.got[0]) != 1 || fr.got[0][0] != (fairness.Die{Sides: 20, Face: 17, Source: fairness.PixelsAPI, Device: "12345678"}) {
+		if len(fr.got) != 1 || len(fr.got[0]) != 1 || fr.got[0][0] != (fairness.Die{Sides: 20, Face: 17, Device: "12345678"}) {
 			t.Errorf("%s: recorded %v", tc.name, fr.got)
 		}
 		if len(tc.devs.seen) != 1 || tc.devs.seen[0] != "alice/12345678" || tc.devs.claimed["12345678"] != "alice" || tc.devs.battery == nil || *tc.devs.battery != 0.5 {

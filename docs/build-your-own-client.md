@@ -66,7 +66,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 ## Backends rolling for users
 
-A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client. A backend passing on faces the Pixels phone app sent it adds `"reported_by": "pixels-app"`, so they're counted as self-reported (`pixels-api`); that too is for service tokens only.
+A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
@@ -84,7 +84,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" \
 - `GET /api/dice/devices` lists yours, `PATCH /api/dice/devices/<pixel_id>` with `{"name"}` renames one, and `DELETE /api/dice/devices/<pixel_id>` releases it.
 - `GET /api/dice/devices/<pixel_id>/fairness` says whether it rolls fair so far: its face counts and, once it has 5 times as many rolls as sides, the same tests as the [public stats](#fairness-stats). Only you can see it.
 
-A roll that names a device must come from its owner (or a backend's `on_behalf_of` the owner), with `die` equal to its sides. Otherwise it's a 400, or a 403 if the die is someone else's. We can't verify a physical face, so physical dice are always counted as self-reported, apart from the quantum and csprng stats.
+A roll that names a device must come from its owner (or a backend's `on_behalf_of` the owner), with `die` equal to its sides. Otherwise it's a 400, or a 403 if the die is someone else's. Physical dice are never in the public fairness stats: we can't verify their faces, and they say nothing about our dice.
 
 ### The Pixels phone app
 
@@ -92,13 +92,13 @@ The Pixels app can post every roll to a webhook. To point it at the dice service
 1. `POST /api/dice/hook` (signed in) returns `{"hook_token","webhook_path"}`. The token is shown only once. Making a new one stops the old one working.
 2. In the Pixels app, set the webhook URL to `https://<521 host><webhook_path>`.
 
-Each roll then lands in your history (`via: pixels-app`) and in the self-reported stats. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
+Each roll then lands in your history (`via: pixels-app`) and in that die's own counts. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
 
 To send a die's phone-app rolls to a Let's Roll game, bind it: `PUT /api/dice/devices/<pixel_id>/binding` with `{"app":"lets-roll","game_id":"7","character_id":"42"}` (`character_id` is optional). `DELETE` on the same path unbinds it. The binding shows on the device in `GET /api/dice/devices`. A bound die's rolls go to that game, which rolls them for the character (or your only character there) and keeps them, and the webhook answers `{"forwarded":"lets-roll"}`. If Let's Roll is unreachable or refuses the roll (a 4xx), it's kept here as an unbound die's is. If it may have taken it (a timeout or any 5xx), the webhook answers 202 `{"forwarded":"unknown"}` and keeps nothing, so a face is never counted twice.
 
 ## Fairness stats
 
-Every die rolled is counted and tested daily. These routes need no sign-in and are cached for 5 minutes:
+Every die the service rolls is counted and tested daily. Physical dice are never included. These routes need no sign-in and are cached for 5 minutes:
 - `GET /api/dice/fairness`: the newest snapshot, every die size and source
 - `GET /api/dice/fairness/d20?source=quantum`: one die size; `source` is optional
 - `GET /api/dice/fairness/history?die=d20&source=quantum&from=2026-12-01`: the cumulative results day by day; every filter is optional

@@ -125,9 +125,9 @@ func TestFairnessEmptyArrays(t *testing.T) {
 func TestFairnessExport(t *testing.T) {
 	s := &server{identify: anonymous, fairStats: fakeStats{}}
 	for path, want := range map[string]string{
-		"/api/dice/fairness/export/2026-12-17/counts.csv":                        "https://signed.example/export/2026-12-17/counts.csv",
-		"/api/dice/fairness/export/2026-12-17/sequences/d20-quantum.bin.gz":      "https://signed.example/export/2026-12-17/sequences/d20-quantum.bin.gz",
-		"/api/dice/fairness/export/2026-12-17/sequences/d1000-pixels-api.bin.gz": "https://signed.example/export/2026-12-17/sequences/d1000-pixels-api.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/counts.csv":                    "https://signed.example/export/2026-12-17/counts.csv",
+		"/api/dice/fairness/export/2026-12-17/sequences/d20-quantum.bin.gz":  "https://signed.example/export/2026-12-17/sequences/d20-quantum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d1000-csprng.bin.gz": "https://signed.example/export/2026-12-17/sequences/d1000-csprng.bin.gz",
 	} {
 		rec := httptest.NewRecorder()
 		s.routes().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -146,6 +146,7 @@ func TestFairnessExport(t *testing.T) {
 		"/api/dice/fairness/export/2026-12-17/sequences/D20-quantum.bin.gz",
 		"/api/dice/fairness/export/2026-12-17/xcounts.csv",
 		"/api/dice/fairness/export/2026-12-17/sequences/d20-quan_tum.bin.gz",
+		"/api/dice/fairness/export/2026-12-17/sequences/d20-pixels-api.bin.gz",
 		"/api/dice/fairness/export/2026-12-17/sequences/d12345-quantum.bin.gz",
 		"/api/dice/fairness/export/2026-12-17/sequences/d-quantum.bin.gz",
 		"/api/dice/fairness/export/2026-12-17/sequences/d20-.bin.gz",

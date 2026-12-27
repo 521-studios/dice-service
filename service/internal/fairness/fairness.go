@@ -1,7 +1,7 @@
 // Package fairness records every die the service rolls, for the daily
 // fairness job (ej33.5): exact face counts per day, die size and source
 // (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll; a named
-// Pixel also under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
+// Pixel only under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
 // instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
 // uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
 package fairness
@@ -21,12 +21,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-// Sources a die can be counted under. They're never pooled.
+// Sources a die can be counted under. They're never pooled, and physical
+// dice are never counted here at all (Devon, 2026-12-27).
 const (
-	Quantum   = "quantum"
-	CSPRNG    = "csprng"
-	Pixels521 = "pixels-521" // a physical face reported through a 521 app
-	PixelsAPI = "pixels-api" // a physical face reported by a third-party client
+	Quantum = "quantum"
+	CSPRNG  = "csprng"
 )
 
 const (
@@ -37,8 +36,8 @@ const (
 	flushEvery   = time.Minute
 )
 
-// Die is one face rolled, and where it came from. Device is the registered
-// Pixel a physical face was read from, if the roll named one.
+// Die is one face rolled: by the RNG, with its Source, or by a registered
+// Pixel, with its Device. A Pixel's face goes only to its own counts.
 type Die struct {
 	Sides, Face int
 	Source      string
@@ -97,18 +96,21 @@ func (r *Recorder) Record(ctx context.Context, dice []Die) error {
 	}
 	defer func() { r.seq <- b }()
 	for _, d := range dice {
+		if d.Device != "" {
+			continue
+		}
 		pk := fmt.Sprintf("SEQ#d%d#%s#%s", d.Sides, d.Source, day)
 		b.faces[pk] = append(b.faces[pk], uint16(d.Face))
+		b.n++
 	}
-	b.n += len(dice)
 	if b.n < batchFaces && now.Sub(b.flushed) <= flushEvery {
 		return nil
 	}
 	return r.flush(ctx, b, now)
 }
 
-// count adds the roll's faces to each die size and source's day item, and a
-// named Pixel's faces to its own, DEVSTATS#<pixel_id>#d<sides> (a Pixel
+// count adds the RNG's faces to each die size and source's day item, and a
+// Pixel's faces only to its own, DEVSTATS#<pixel_id>#d<sides> (a Pixel
 // re-registered as another size counts as another die). The daily job's
 // STATS# scan doesn't read DEVSTATS#.
 func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
@@ -120,9 +122,10 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 		groups[pk][face]++
 	}
 	for _, d := range dice {
-		add(fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source), d.Face)
 		if d.Device != "" {
 			add(devicePK(d.Device, d.Sides), d.Face)
+		} else {
+			add(fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source), d.Face)
 		}
 	}
 	for pk, faces := range groups {

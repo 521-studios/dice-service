@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dice fairness · 521 Studios</title>
-<meta name="description" content="Every die rolled through 521's dice service is counted and tested each day. The counts, the tests and the raw data.">
+<meta name="description" content="Every die 521's dice service rolls is counted and tested each day. The counts, the tests and the raw data.">
 <link rel="stylesheet" href="/dice/fairness.css">
 <script src="/dice/fairness.js" defer></script>
 </head>
@@ -12,7 +12,7 @@
 <main>
   <header class="intro">
     <h1>Are our dice fair?</h1>
-    <p class="lede">Every die rolled through 521's dice service is counted. Each night we test the counts and publish them here with the raw data. Nothing is smoothed or sampled.</p>
+    <p class="lede">Every die 521's dice service rolls is counted. Each night we test the counts and publish them here with the raw data. Nothing is smoothed or sampled.</p>
     <p class="asof" id="asof"></p>
   </header>
 
@@ -31,7 +31,7 @@
     <h2 id="how-h">How we test</h2>
     <dl class="how">
       <dt>Where the randomness comes from</dt>
-      <dd><strong>Quantum</strong> numbers come from the Australian National University's quantum random number service, which measures vacuum fluctuations. We fetch them ahead of time and use each one once. When that pool runs dry, the server's cryptographic generator (<strong>CSPRNG</strong>) takes over. <strong>Physical dice</strong>, such as Bluetooth Pixels, are read by the player's own device. We can't check those, so they're marked self-reported.</dd>
+      <dd><strong>Quantum</strong> numbers come from the Australian National University's quantum random number service, which measures vacuum fluctuations. We fetch them ahead of time and use each one once. When that pool runs dry, the server's cryptographic generator (<strong>CSPRNG</strong>) takes over. Physical dice, such as Bluetooth Pixels, aren't rolled by us, so they're never counted here.</dd>
       <dt>Turning numbers into faces</dt>
       <dd>Each face comes from a 16-bit number. Numbers past the last whole set of faces are thrown away and redrawn, so no face is favoured. We test that this is exact for every die from d1 to d1000.</dd>
       <dt>Do the counts fit a fair die?</dt>
@@ -41,7 +41,7 @@
       <dt>Order, not just counts</dt>
       <dd>A die can have perfect counts and still follow a pattern, such as high, low, high, low. Each day we run a runs test and check correlation between rolls 1 to 20 apart, within each server's stream of rolls.</dd>
       <dt>Nothing is pooled</dt>
-      <dd>Each source is counted and tested on its own. When one roll mixes sources, each die counts under the source it came from. Physical dice are self-reported, so they don't count toward our alarm: a real die is allowed to be biased.</dd>
+      <dd>Each source is counted and tested on its own. When one roll mixes sources, each die counts under the source it came from.</dd>
     </dl>
   </section>
 </main>

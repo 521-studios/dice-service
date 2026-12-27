@@ -29,7 +29,7 @@ type rollRequest struct {
 	// token may set it: the dice:roll registration is the trust boundary.
 	OnBehalfOf string `json:"on_behalf_of"`
 	// ReportedBy "pixels-app": a service passing on a face the Pixels phone
-	// app sent it (lets-roll, for a bound die), counted as pixels-api.
+	// app sent it (lets-roll, for a bound die). Checked, but it changes nothing.
 	ReportedBy string `json:"reported_by"`
 }
 
@@ -146,17 +146,12 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner, via := attribute(caller, req.OnBehalfOf)
-	reporter := fairness.PixelsAPI // a PAT or an anonymous client: not one of our apps
-	if (caller.Kind == auth.User || caller.Kind == auth.Service) && req.ReportedBy == "" {
-		reporter = fairness.Pixels521
-	}
-	s.rollFor(r.Context(), w, reporter, owner, via, req)
+	s.rollFor(r.Context(), w, owner, via, req)
 }
 
-// rollFor makes a parsed roll for owner ("" = keep no history), counting its
-// physical faces under reporter, and writes the response. It says whether
-// the roll was made and sent.
-func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, reporter, owner, via string, req rollRequest) bool {
+// rollFor makes a parsed roll for owner ("" = keep no history) and writes the
+// response. It says whether the roll was made and sent.
+func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, owner, via string, req rollRequest) bool {
 	if !s.checkDevices(ctx, w, owner, req.Physical) {
 		return false
 	}
@@ -174,7 +169,7 @@ func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, reporter, o
 	if err != nil {
 		physical = nil
 	}
-	s.record(ctx, reporter, c.dice, physical)
+	s.record(ctx, c.dice, physical)
 	quantum := 0
 	if c.q != nil {
 		c.q.Done()
@@ -251,13 +246,16 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // record counts a roll's dice for fairness tracking. Every die the RNG
 // produced counts, kept or not (rerolls, advantage's other roll): the test is
-// of the source. A failed write is logged, never the caller's problem.
-func (s *server) record(ctx context.Context, reporter string, rolled []fairness.Die, physical []dice.Physical) {
-	if s.fair == nil || len(rolled)+len(physical) == 0 {
-		return
-	}
+// of the source. A physical face counts only toward its own named device. A
+// failed write is logged, never the caller's problem.
+func (s *server) record(ctx context.Context, rolled []fairness.Die, physical []dice.Physical) {
 	for _, p := range physical {
-		rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Source: reporter, Device: p.DeviceID})
+		if p.DeviceID != "" {
+			rolled = append(rolled, fairness.Die{Sides: p.Die, Face: p.Face, Device: p.DeviceID})
+		}
+	}
+	if s.fair == nil || len(rolled) == 0 {
+		return
 	}
 	if err := s.fair.Record(ctx, rolled); err != nil {
 		log.Printf("roll: %v", err)

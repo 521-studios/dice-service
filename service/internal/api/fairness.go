@@ -50,7 +50,7 @@ func fairnessPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // exportFile is the raw exports the job writes under export/<date>/.
-var exportFile = regexp.MustCompile(`^(counts\.csv|sequences/d[0-9]{1,4}-[a-z0-9-]{1,20}\.bin\.gz)$`)
+var exportFile = regexp.MustCompile(`^(counts\.csv|sequences/d[0-9]{1,4}-(quantum|csprng)\.bin\.gz)$`)
 
 // fairnessExport is GET /api/dice/fairness/export/{date}/{file...}: a
 // redirect to a signed link to that raw export, good for a few minutes.
