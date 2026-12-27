@@ -45,12 +45,6 @@ variable "anu_monthly_cap" {
   default     = 15
 }
 
-variable "alarm_email" {
-  description = "Emailed when the entropy-empty alarm fires or clears. Empty: the alarm has no action. From the repo variable ALARM_EMAIL."
-  type        = string
-  default     = ""
-}
-
 variable "lets_roll_url" {
   description = "lets-roll's base URL, where bound Pixels rolls are forwarded. Empty: bound dice's rolls stay here."
   type        = string
