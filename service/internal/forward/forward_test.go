@@ -171,23 +171,31 @@ func TestCachedWithoutAUsefulLifetime(t *testing.T) {
 	}
 }
 
-// A caller waiting on another's mint gives up when its own request does.
+// A caller already waiting on another's mint gives up when its own request does.
 func TestCachedWaiterHonoursItsContext(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	c := ClientCredentials{TokenURL: "http://auth.test", Client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
-		close(started)
-		<-release
-		return nil, errors.New("down")
-	})}}
-	get := c.Cached()
-	done := make(chan struct{})
-	go func() { defer close(done); _, _ = get(context.Background()) }()
-	<-started
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := get(ctx); !errors.Is(err, context.Canceled) {
-		t.Errorf("waiter: %v, want context.Canceled", err)
-	}
-	close(release)
-	<-done
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		c := ClientCredentials{TokenURL: "http://auth.test", Client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			<-release
+			return nil, errors.New("down")
+		})}}
+		get := c.Cached()
+		go func() { _, _ = get(context.Background()) }()
+		synctest.Wait() // the mint is in flight
+		ctx, cancel := context.WithCancel(context.Background())
+		waiter := make(chan error, 1)
+		go func() { _, err := get(ctx); waiter <- err }()
+		synctest.Wait() // the waiter is blocked on it
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-waiter:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("waiter: %v, want context.Canceled", err)
+			}
+		default:
+			t.Error("waiter still blocked after its request was cancelled")
+		}
+		close(release)
+	})
 }
