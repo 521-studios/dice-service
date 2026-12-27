@@ -11,6 +11,7 @@ import (
 	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521studios/dice-service/internal/fairness"
 )
 
 // Devices is the Pixels registry (devices.Store).
@@ -159,6 +160,33 @@ func (s *server) unbindDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.devices.Bind(r.Context(), sub, r.PathValue("pixel_id"), nil)
 	s.deviceResult(w, err, func() { writeJSON(w, http.StatusOK, d) })
+}
+
+type deviceFairnessResponse struct {
+	PixelID string `json:"pixel_id"`
+	Sides   int    `json:"sides"`
+	fairness.Counts
+}
+
+// deviceFairness is GET /api/dice/devices/{pixel_id}/fairness: whether the
+// caller's own die rolls fair so far. Only its owner sees it.
+func (s *server) deviceFairness(w http.ResponseWriter, r *http.Request) {
+	sub, ok := s.deviceOwner(w, r)
+	if !ok {
+		return
+	}
+	if s.fair == nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "fairness stats aren't kept here"})
+		return
+	}
+	d, err := s.devices.Get(r.Context(), sub, r.PathValue("pixel_id"))
+	var c fairness.Counts
+	if err == nil {
+		c, err = s.fair.Device(r.Context(), d.PixelID, d.Sides)
+	}
+	s.deviceResult(w, err, func() {
+		writeJSON(w, http.StatusOK, deviceFairnessResponse{PixelID: d.PixelID, Sides: d.Sides, Counts: c})
+	})
 }
 
 func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {

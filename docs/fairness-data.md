@@ -10,7 +10,7 @@ Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the
 | `fairness/export/<date>/counts.csv` | `date,die,source,face,count`: the day's exact face counts. Sum the days for any total. |
 | `fairness/export/<date>/sequences/<die>-<source>.bin.gz` | The day's faces in roll order (format below). |
 
-Sources are never pooled: `quantum` (the ANU pool), `csprng` (crypto/rand), `pixels-521` (a physical die read through a 521 app) and `pixels-api` (a physical die a third-party client reported).
+Sources are never pooled: `quantum` (the ANU pool), `csprng` (crypto/rand), `pixels-521` (a physical die read through a 521 app) and `pixels-api` (a physical die a third-party client reported). A registered Pixel is also counted on its own; those counts aren't exported, and only its owner can read them (`GET /api/dice/devices/<pixel_id>/fairness`).
 
 ## Snapshot
 

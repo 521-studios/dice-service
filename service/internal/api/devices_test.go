@@ -198,3 +198,32 @@ func TestRollChecksDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceFairness(t *testing.T) {
+	alice, fair := as(auth.User, "alice"), &fakeRecorder{}
+	for _, tc := range []struct {
+		name, id string
+		s        *server
+		code     int
+	}{
+		{"owner", "px20", &server{identify: alice, devices: &fakeDevices{}, fair: fair}, 200},
+		{"not registered", "px6", &server{identify: alice, devices: &fakeDevices{}, fair: fair}, 404},
+		{"someone else's", "px20", &server{identify: as(auth.User, "bob"), devices: &fakeDevices{}, fair: fair}, 404},
+		{"anonymous", "px20", &server{identify: anonymous, devices: &fakeDevices{}, fair: fair}, 401},
+		{"service", "px20", &server{identify: as(auth.Service, "svc"), devices: &fakeDevices{}, fair: fair}, 403},
+		{"not kept here", "px20", &server{identify: alice, devices: &fakeDevices{}}, 404},
+		{"registry fails", "px20", &server{identify: alice, devices: &fakeDevices{err: errors.New("boom")}, fair: fair}, 500},
+		{"counts fail", "px20", &server{identify: alice, devices: &fakeDevices{}, fair: &fakeRecorder{deviceErr: errors.New("boom")}}, 500},
+	} {
+		rec := serve(tc.s, "GET", "/api/dice/devices/"+tc.id+"/fairness", "")
+		if rec.Code != tc.code {
+			t.Errorf("%s: %d %s, want %d", tc.name, rec.Code, rec.Body, tc.code)
+		}
+		if tc.code == 200 {
+			want := `{"pixel_id":"px20","sides":20,"n":4,"faces":[0` + strings.Repeat(",0", 19) + `]}`
+			if got := strings.TrimSpace(rec.Body.String()); got != want {
+				t.Errorf("body %s, want %s", got, want)
+			}
+		}
+	}
+}

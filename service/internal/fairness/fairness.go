@@ -49,6 +49,7 @@ type Die struct {
 type DB interface {
 	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
 	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
 }
 
 // Recorder writes the counts and batches the sequences. The batches live in
@@ -121,7 +122,7 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 	for _, d := range dice {
 		add(fmt.Sprintf("STATS#d%d#%s", d.Sides, d.Source), d.Face)
 		if d.Device != "" {
-			add(fmt.Sprintf("DEVSTATS#%s#d%d", d.Device, d.Sides), d.Face)
+			add(devicePK(d.Device, d.Sides), d.Face)
 		}
 	}
 	for pk, faces := range groups {
@@ -153,6 +154,36 @@ func (r *Recorder) count(ctx context.Context, day string, dice []Die) error {
 		}
 	}
 	return nil
+}
+
+func devicePK(id string, sides int) string { return fmt.Sprintf("DEVSTATS#%s#d%d", id, sides) }
+
+// Device is every face counted for one Pixel, whoever owned it at the time,
+// with the daily job's tests on them.
+func (r *Recorder) Device(ctx context.Context, id string, sides int) (Counts, error) {
+	in := &dynamodb.QueryInput{
+		TableName:                 aws.String(r.table),
+		KeyConditionExpression:    aws.String("pk = :pk"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":pk": &types.AttributeValueMemberS{Value: devicePK(id, sides)}},
+	}
+	var total []int
+	for {
+		out, err := r.db.Query(ctx, in)
+		if err != nil {
+			return Counts{}, fmt.Errorf("fairness: device: %w", err)
+		}
+		for _, it := range out.Items {
+			faces, err := dayFaces(it, sides)
+			if err != nil {
+				return Counts{}, err
+			}
+			total = add(total, faces)
+		}
+		if len(out.LastEvaluatedKey) == 0 {
+			return counts(total, sides), nil
+		}
+		in.ExclusiveStartKey = out.LastEvaluatedKey
+	}
 }
 
 // flush writes every held sequence as one item each. A batch that fails to
