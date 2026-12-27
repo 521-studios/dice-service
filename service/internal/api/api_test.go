@@ -91,7 +91,7 @@ func TestOriginSecretIsTrimmed(t *testing.T) {
 // Every path and method in openapi.yaml is routed, and the served document
 // is the embedded one.
 func TestOpenAPIMatchesRoutes(t *testing.T) {
-	s := &server{identify: anonymous, devices: &fakeDevices{}, hooks: &fakeHooks{}, fairStats: fakeStats{
+	s := &server{identify: anonymous, devices: &fakeDevices{}, hooks: &fakeHooks{}, fair: &fakeRecorder{}, fairStats: fakeStats{
 		fairness.LatestKey:  `{"date":"2026-12-16","dice":[{"die":"d20","source":"quantum"}]}`,
 		fairness.HistoryKey: `{"days":[]}`,
 	}}
@@ -111,8 +111,8 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 			}
 		}
 	}
-	if n != 18 {
-		t.Errorf("found %d operations in openapi.yaml, want 18: update this test with the spec", n)
+	if n != 19 {
+		t.Errorf("found %d operations in openapi.yaml, want 19: update this test with the spec", n)
 	}
 	rec := httptest.NewRecorder()
 	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/dice/openapi.yaml", nil))

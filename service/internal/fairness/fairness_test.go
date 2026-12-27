@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -16,7 +17,17 @@ import (
 type fakeDB struct {
 	updates []*dynamodb.UpdateItemInput
 	puts    []*dynamodb.PutItemInput
+	pages   []*dynamodb.QueryOutput // Query's answers, in order
+	queries []dynamodb.QueryInput
 	err     error
+}
+
+func (f *fakeDB) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	f.queries = append(f.queries, *in)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.pages[len(f.queries)-1], nil
 }
 
 func (f *fakeDB) UpdateItem(_ context.Context, in *dynamodb.UpdateItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
@@ -122,5 +133,50 @@ func TestCountError(t *testing.T) {
 	db := &fakeDB{err: errors.New("throttled")}
 	if err := newAt(db, &at).Record(context.Background(), []Die{{6, 1, CSPRNG, ""}}); err == nil {
 		t.Error("a failed count must be an error")
+	}
+}
+
+// A Pixel's days are summed over every page and tested as the daily job does.
+func TestDevice(t *testing.T) {
+	item := func(faces ...int) map[string]types.AttributeValue {
+		it := map[string]types.AttributeValue{}
+		for i, n := range faces {
+			if n > 0 { // a face never rolled has no attribute
+				it["f"+strconv.Itoa(i+1)] = num(n)
+			}
+		}
+		return it
+	}
+	more := map[string]types.AttributeValue{"pk": num(1)}
+	db := &fakeDB{pages: []*dynamodb.QueryOutput{
+		{Items: []map[string]types.AttributeValue{item(5, 0, 5, 5), item(0, 1)}, LastEvaluatedKey: more},
+		{Items: []map[string]types.AttributeValue{item(0, 4, 0, 1)}},
+	}}
+	c, err := New(db, "t", "inst").Device(context.Background(), "px#1", 4)
+	if err != nil || c.N != 21 || !slices.Equal(c.Faces, []int{5, 5, 5, 6}) || c.Tests == nil {
+		t.Errorf("counts: %+v %v", c, err)
+	}
+	if len(db.queries) != 2 || s(db.queries[0].ExpressionAttributeValues[":pk"]) != "DEVSTATS#px#1#d4" || db.queries[1].ExclusiveStartKey == nil {
+		t.Errorf("queries: %+v", db.queries)
+	}
+
+	// Never rolled, or too few rolls to test: zeroes, not null.
+	c, err = New(&fakeDB{pages: []*dynamodb.QueryOutput{{}}}, "t", "inst").Device(context.Background(), "px", 4)
+	if err != nil || c.N != 0 || !slices.Equal(c.Faces, []int{0, 0, 0, 0}) || c.Tests != nil {
+		t.Errorf("no rolls: %+v %v", c, err)
+	}
+	// A d1 can be registered; it has nothing to test.
+	c, err = New(&fakeDB{pages: []*dynamodb.QueryOutput{{Items: []map[string]types.AttributeValue{item(50)}}}}, "t", "inst").Device(context.Background(), "px", 1)
+	if err != nil || c.N != 50 || c.Tests != nil {
+		t.Errorf("d1: %+v %v", c, err)
+	}
+	bad := map[string]types.AttributeValue{"f1": &types.AttributeValueMemberS{Value: "x"}}
+	for name, db := range map[string]*fakeDB{
+		"query fails": {err: errors.New("throttled")},
+		"bad count":   {pages: []*dynamodb.QueryOutput{{Items: []map[string]types.AttributeValue{bad}}}},
+	} {
+		if _, err := New(db, "t", "inst").Device(context.Background(), "px", 4); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }

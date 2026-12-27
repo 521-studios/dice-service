@@ -80,10 +80,11 @@ type History interface {
 	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
 }
 
-// Recorder counts every rolled die for fairness tracking; fairness.Recorder
-// is one. Nil records nothing.
+// Recorder counts every rolled die for fairness tracking, and reads one
+// Pixel's counts back; fairness.Recorder is one. Nil records nothing.
 type Recorder interface {
 	Record(ctx context.Context, dice []fairness.Die) error
+	Device(ctx context.Context, id string, sides int) (fairness.Counts, error)
 }
 
 // Auth says whose tokens the service accepts. RollRules carries the PAT
@@ -166,6 +167,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/dice/devices", s.listDevices)
 	mux.HandleFunc("PATCH /api/dice/devices/{pixel_id}", s.renameDevice)
 	mux.HandleFunc("DELETE /api/dice/devices/{pixel_id}", s.deleteDevice)
+	mux.HandleFunc("GET /api/dice/devices/{pixel_id}/fairness", s.deviceFairness)
 	mux.HandleFunc("PUT /api/dice/devices/{pixel_id}/binding", s.bindDevice)
 	mux.HandleFunc("DELETE /api/dice/devices/{pixel_id}/binding", s.unbindDevice)
 	mux.HandleFunc("POST /api/dice/hook", s.mintHook)

@@ -169,6 +169,18 @@ components:
               day: {type: object}
               cumulative: {type: object}
               sequences: {type: object}
+    DeviceFairness:
+      type: object
+      description: >-
+        Every roll that named this die, up to now, including any from before you registered it.
+        faces and tests are as in FairnessSnapshot; tests is absent until there are 5 rolls per face.
+      required: [pixel_id, sides, n, faces]
+      properties:
+        pixel_id: {type: string}
+        sides: {type: integer}
+        n: {type: integer}
+        faces: {type: array, items: {type: integer}}
+        tests: {type: object}
     Error:
       type: object
       required: [error]
@@ -301,6 +313,18 @@ paths:
       security: [{user: []}]
       responses:
         "204": {description: Released}
+        "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/dice/devices/{pixel_id}/fairness:
+    parameters:
+      - {name: pixel_id, in: path, required: true, schema: {type: string}}
+    get:
+      summary: Whether one of your Pixels rolls fair so far
+      security: [{user: []}]
+      responses:
+        "200": {description: The die's counts and tests, content: {application/json: {schema: {$ref: "#/components/schemas/DeviceFairness"}}}}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "404": {description: You have no die with that pixel_id, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

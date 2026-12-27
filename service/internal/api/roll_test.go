@@ -305,7 +305,15 @@ func TestDoneOnRollError(t *testing.T) {
 	}
 }
 
-type fakeRecorder struct{ got [][]fairness.Die }
+type fakeRecorder struct {
+	got       [][]fairness.Die
+	deviceErr error
+}
+
+// Device answers with the id's length as n, so a test can see what was asked.
+func (f *fakeRecorder) Device(_ context.Context, id string, sides int) (fairness.Counts, error) {
+	return fairness.Counts{N: len(id), Faces: make([]int, sides)}, f.deviceErr
+}
 
 func (f *fakeRecorder) Record(_ context.Context, d []fairness.Die) error {
 	f.got = append(f.got, d)

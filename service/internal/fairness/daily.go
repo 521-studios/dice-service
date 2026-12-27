@@ -169,11 +169,9 @@ func (j *Job) load(ctx context.Context, date string) (day, cum map[dieKey][]int,
 				if d > date {
 					continue
 				}
-				faces := make([]int, k.sides)
-				for f := 1; f <= k.sides; f++ {
-					if faces[f-1], err = numAttr(it[fmt.Sprintf("f%d", f)]); err != nil {
-						return nil, nil, nil, nil, fmt.Errorf("fairness: %s/%s f%d: %w", pk, sk, f, err)
-					}
+				faces, err := dayFaces(it, k.sides)
+				if err != nil {
+					return nil, nil, nil, nil, err
 				}
 				cum[k] = add(cum[k], faces)
 				if days[d] == nil {
@@ -276,7 +274,7 @@ func counts(faces []int, sides int) Counts {
 	for _, f := range faces {
 		c.N += f
 	}
-	if c.N < 5*sides { // chi-squared needs ~5 expected per face
+	if sides < 2 || c.N < 5*sides { // a d1 isn't random; chi-squared needs ~5 expected per face
 		return c
 	}
 	t := &CountTests{}
@@ -520,6 +518,18 @@ func str(av types.AttributeValue) string {
 		return s.Value
 	}
 	return ""
+}
+
+// dayFaces reads a day item's counts; faces[i] is face i+1.
+func dayFaces(it map[string]types.AttributeValue, sides int) ([]int, error) {
+	faces := make([]int, sides)
+	for i := range faces {
+		var err error
+		if faces[i], err = numAttr(it[fmt.Sprintf("f%d", i+1)]); err != nil {
+			return nil, fmt.Errorf("fairness: %s/%s f%d: %w", str(it["pk"]), str(it["sk"]), i+1, err)
+		}
+	}
+	return faces, nil
 }
 
 // numAttr reads a count; a missing face is 0.
