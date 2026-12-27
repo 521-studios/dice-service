@@ -348,7 +348,7 @@ func TestFairnessRecord(t *testing.T) {
 			[]fairness.Die{die(6, 3, q)}},
 		{"refused before rolling", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
 		{"refused after rolling: the dice still count", `{"expr":"1d2e"}`, auth.Anonymous, 0, exploded},
-		{"a refused roll's physical face doesn't count", `{"expr":"1d6","physical":[{"die":20,"face":2}]}`, auth.User, 0, []fairness.Die{die(6, 3, c)}},
+		{"a refused roll's physical face doesn't count", `{"expr":"1d6","physical":[{"die":20,"face":2,"device_id":"px20"}]}`, auth.User, 0, []fairness.Die{die(6, 3, c)}},
 	} {
 		faces := []int{3, 4}
 		if len(tc.want) == len(exploded) {

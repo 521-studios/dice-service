@@ -1,6 +1,6 @@
 # Fairness data
 
-Every die the service rolls is recorded. Physical dice (Pixels) never are. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series, and `/fairness/export/<date>/<file>` redirects to a short-lived download link for an export (see [build-your-own-client.md](build-your-own-client.md)). `/dice/fairness` charts them.
+Every die the service rolls is recorded. Physical dice (Pixels) are never in these stats. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series, and `/fairness/export/<date>/<file>` redirects to a short-lived download link for an export (see [build-your-own-client.md](build-your-own-client.md)). `/dice/fairness` charts them.
 
 | Object | What it holds |
 |---|---|

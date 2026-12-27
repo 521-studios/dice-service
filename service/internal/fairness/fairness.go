@@ -1,7 +1,7 @@
 // Package fairness records every die the service rolls, for the daily
 // fairness job (ej33.5): exact face counts per day, die size and source
 // (STATS#d<sides>#<source> / DAY#<date>, one ADD per item per roll; a named
-// Pixel also under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
+// Pixel only under DEVSTATS#<pixel_id>#d<sides> / DAY#<date>), and each
 // instance's faces in order (SEQ#d<sides>#<source>#<date> / <instance>#<n>,
 // uint16 big-endian, 35-day ttl) for the runs and autocorrelation tests.
 package fairness
