@@ -13,7 +13,6 @@ import (
 
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/dice"
-	"github.com/521studios/dice-service/internal/fairness"
 	"github.com/521studios/dice-service/internal/forward"
 	"github.com/521studios/dice-service/internal/hooks"
 )
@@ -102,8 +101,7 @@ type pixelsRoll struct {
 // pixelsWebhook is the Pixels phone app's webhook. The token in the path is
 // the credential. A Pixel the user hasn't registered is registered to them
 // on its first roll; one that's someone else's is a 409. The roll is the
-// die alone, kept in the owner's history and counted as self-reported by a
-// third-party app (pixels-api).
+// die alone, kept in the owner's history and counted for that die only.
 func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.hooks == nil || s.devices == nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "webhooks aren't kept here"})
@@ -177,7 +175,7 @@ func (s *server) pixelsWebhook(w http.ResponseWriter, r *http.Request) {
 		Physical: []dice.Physical{{Die: sides, Face: p.FaceValue, DeviceID: id}},
 	}
 	// Only a roll that went through marks the die seen.
-	if s.rollFor(r.Context(), w, fairness.PixelsAPI, owner, "pixels-app", req) {
+	if s.rollFor(r.Context(), w, owner, "pixels-app", req) {
 		seen()
 	}
 }

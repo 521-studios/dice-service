@@ -6,8 +6,6 @@
 const SOURCES = {
   quantum: ['Quantum', "Numbers from the Australian National University's quantum source, each used once."],
   csprng: ['CSPRNG', "The server's cryptographic generator, used when the quantum pool runs dry."],
-  'pixels-521': ['Physical dice, 521 apps', "Bluetooth dice read by a 521 app. Self-reported: we can't check them."],
-  'pixels-api': ['Physical dice, other apps', "Bluetooth dice reported by another app. Self-reported: we can't check them."],
 };
 const ALARM = 1e-6; // the job's alarm line
 const LOG_FLOOR = 1e-12; // p-values below this sit on the chart's floor
@@ -113,8 +111,7 @@ function panel(d, draws) {
   const t = c.tests;
   const seq = d.sequences;
   const st = seq && seq.tests;
-  const physical = d.source.startsWith('pixels');
-  // The job's alarm rule (alarms in daily.go), applied to every source.
+  // The job's alarm rule (alarms in daily.go).
   const failed =
     (t && (t.chi_squared.p < ALARM || t.ks.p < ALARM)) ||
     (st && (st.runs_p < ALARM || Math.min(...st.autocorrelation_p) < ALARM));
@@ -141,9 +138,6 @@ function panel(d, draws) {
   if (!t) {
     p.append(el('p', { class: 'note', text: `Testing starts at ${num(5 * d.sides)} rolls, five per face. So far: ${num(c.n)}.` }));
   } else {
-    if (failed && physical) {
-      p.append(el('p', { class: 'note', text: "A physical die can really be biased, and this one may be. Physical dice are self-reported, so they don't count toward our alarm." }));
-    }
     p.append(facesFigure(d, draws));
     const rows = hist.filter((h) => h.die === d.die && h.source === d.source);
     const prec = rows.filter((h) => h.fair_within_pct != null);

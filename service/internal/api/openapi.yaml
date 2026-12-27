@@ -47,7 +47,7 @@ components:
         face: {type: integer, minimum: 1}
         device_id:
           type: string
-          description: A Pixel registered with POST /api/dice/devices. It must belong to the roll's user (the signed-in caller, or a service token's on_behalf_of), and die must equal its sides. Its faces are also counted per device.
+          description: A Pixel registered with POST /api/dice/devices. It must belong to the roll's user (the signed-in caller, or a service token's on_behalf_of), and die must equal its sides. Its faces are counted for that die only, never in the public fairness stats.
     Forwarded:
       type: object
       required: [forwarded]
@@ -86,7 +86,7 @@ components:
         reported_by:
           type: string
           enum: [pixels-app]
-          description: Service tokens only. The physical faces came from the Pixels phone app (a bound die forwarded to the service), so they count as pixels-api.
+          description: Service tokens only. The physical faces came from the Pixels phone app (a bound die forwarded to the service). It doesn't change how the roll is made or counted.
     Section:
       type: object
       required: [formula, value]
@@ -409,7 +409,7 @@ paths:
       summary: The Pixels phone app's webhook
       description: >-
         Takes the app's roll JSON. A Pixel you haven't registered is registered to you on its first roll (named pixelName).
-        The roll is the die alone, kept in your history with via pixels-app, and counted as self-reported by a third-party app (pixels-api).
+        The roll is the die alone, kept in your history with via pixels-app, and counted for that die only (GET /api/dice/devices/{pixel_id}/fairness), never in the public fairness stats.
         A die bound to a Let's Roll game is sent there instead, and Let's Roll rolls and keeps it: the answer is {"forwarded":"lets-roll"},
         or a 202 {"forwarded":"unknown"} if Let's Roll may have taken it (a timeout or any 5xx) (it isn't kept here then, so it's never counted twice).
         If Let's Roll certainly didn't take it, it's kept here as an unbound die's roll is.
@@ -436,7 +436,7 @@ paths:
         "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   /api/dice/fairness:
     get:
-      summary: The newest fairness snapshot (all dice and sources)
+      summary: The newest fairness snapshot (every die the service rolled; physical dice aren't in it)
       description: >-
         Written daily at 00:30 UTC from the previous day's dice. Format and the raw exports are in
         docs/fairness-data.md. Cached for 5 minutes.
@@ -451,7 +451,7 @@ paths:
       security: [{}]
       parameters:
         - {name: die, in: query, schema: {type: string, example: d20}}
-        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng, pixels-521, pixels-api]}}
+        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng]}}
         - {name: from, in: query, schema: {type: string, format: date}, description: The first date to include}
       responses:
         "200":
@@ -501,7 +501,7 @@ paths:
       security: [{}]
       parameters:
         - {name: die, in: path, required: true, schema: {type: string, example: d20}}
-        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng, pixels-521, pixels-api]}}
+        - {name: source, in: query, schema: {type: string, enum: [quantum, csprng]}}
       responses:
         "200": {description: The matching entries, content: {application/json: {schema: {$ref: "#/components/schemas/FairnessSnapshot"}}}}
         "404": {description: No snapshot yet, or none for that die and source, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

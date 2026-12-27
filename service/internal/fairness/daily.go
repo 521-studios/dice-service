@@ -359,14 +359,10 @@ func sequences(insts map[string][]uint16, sides int) *SeqResult {
 }
 
 // alarms lists every RNG test below AlarmP: cumulative counts, and the day's
-// (adjusted) order tests. Physical dice are reported but never alarm: a real
-// die is allowed to be biased; our RNG isn't.
+// (adjusted) order tests.
 func alarms(s Snapshot) []string {
 	var out []string
 	for _, d := range s.Dice {
-		if d.Source != Quantum && d.Source != CSPRNG {
-			continue
-		}
 		name := d.Die + " " + d.Source
 		if t := d.Cumulative.Tests; t != nil {
 			for test, p := range map[string]float64{"chi_squared": t.ChiSquared.P, "ks": t.KS.P} {
@@ -495,9 +491,11 @@ func packStreams(streams [][]uint16) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// parseDie reads a stats key's die and source. Only the RNG's sources pass:
+// rows from when physical dice were counted (before 2026-12-27) are skipped.
 func parseDie(die, source string) (dieKey, bool) {
 	n, err := strconv.Atoi(strings.TrimPrefix(die, "d"))
-	if err != nil || !strings.HasPrefix(die, "d") || n < 1 || n > 1000 || source == "" {
+	if err != nil || !strings.HasPrefix(die, "d") || n < 1 || n > 1000 || (source != Quantum && source != CSPRNG) {
 		return dieKey{}, false
 	}
 	return dieKey{n, source}, true

@@ -62,7 +62,7 @@ func TestCounts(t *testing.T) {
 	at := time.Date(2026, 12, 17, 23, 0, 0, 0, time.UTC)
 	db := &fakeDB{}
 	r := newAt(db, &at)
-	if err := r.Record(context.Background(), []Die{{20, 17, Quantum, ""}, {20, 17, Quantum, ""}, {20, 3, Quantum, ""}, {6, 2, CSPRNG, ""}, {6, 4, Pixels521, "px1"}, {6, 4, Pixels521, "px1"}}); err != nil {
+	if err := r.Record(context.Background(), []Die{{20, 17, Quantum, ""}, {20, 17, Quantum, ""}, {20, 3, Quantum, ""}, {6, 2, CSPRNG, ""}, {6, 4, "", "px1"}, {6, 4, "", "px1"}}); err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]*dynamodb.UpdateItemInput{}
@@ -72,7 +72,8 @@ func TestCounts(t *testing.T) {
 	d20 := got["STATS#d20#quantum DAY#2026-12-17"]
 	d6 := got["STATS#d6#csprng DAY#2026-12-17"]
 	dev := got["DEVSTATS#px1#d6 DAY#2026-12-17"]
-	if len(db.updates) != 4 || d20 == nil || d6 == nil || got["STATS#d6#pixels-521 DAY#2026-12-17"] == nil || dev == nil {
+	// The Pixel's faces go only to its own counts: no STATS# item, no sequence.
+	if len(db.updates) != 3 || d20 == nil || d6 == nil || dev == nil {
 		t.Fatalf("updates: %v", got)
 	}
 	if aws.ToString(d20.UpdateExpression) != "ADD n :n, f3 :f3, f17 :f17" ||
@@ -84,6 +85,13 @@ func TestCounts(t *testing.T) {
 	}
 	if len(db.puts) != 0 {
 		t.Errorf("flushed early: %d puts", len(db.puts))
+	}
+	at = at.Add(2 * time.Minute)
+	if err := r.Record(context.Background(), []Die{{6, 4, "", "px1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(db.puts) != 2 {
+		t.Errorf("%d sequences, want d20 quantum and d6 csprng only", len(db.puts))
 	}
 }
 

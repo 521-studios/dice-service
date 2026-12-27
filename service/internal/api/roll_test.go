@@ -321,9 +321,9 @@ func (f *fakeRecorder) Record(_ context.Context, d []fairness.Die) error {
 }
 
 // Every die the RNG made is recorded under its own source, kept or not, and
-// a physical face under its reporter's class. A refused roll records nothing.
+// a physical face only for the device it names. A refused roll records nothing.
 func TestFairnessRecord(t *testing.T) {
-	q, c, p521, papi := fairness.Quantum, fairness.CSPRNG, fairness.Pixels521, fairness.PixelsAPI
+	q, c := fairness.Quantum, fairness.CSPRNG
 	die := func(sides, face int, src string) fairness.Die {
 		return fairness.Die{Sides: sides, Face: face, Source: src}
 	}
@@ -341,10 +341,11 @@ func TestFairnessRecord(t *testing.T) {
 		{"advantage rolls twice", `{"structured":{"roll_mode":"advantage","formulas":[{"formula":"1d20"}]}}`, auth.User, 0,
 			[]fairness.Die{die(20, 3, c), die(20, 4, c)}},
 		{"pixel via a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}]}`, auth.Service, 1,
-			[]fairness.Die{die(6, 3, q), die(20, 17, p521)}},
-		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, []fairness.Die{die(20, 2, papi)}},
+			[]fairness.Die{die(6, 3, q)}},
+		{"pixel via a PAT", `{"expr":"1d20","physical":[{"die":20,"face":2}]}`, auth.PAT, 0, nil},
+		{"a named pixel", `{"expr":"1d20","physical":[{"die":20,"face":2,"device_id":"px20"}]}`, auth.User, 0, []fairness.Die{{Sides: 20, Face: 2, Device: "px20"}}},
 		{"phone-app pixel passed on by a 521 app", `{"structured":{"formulas":[{"formula":"1d20+1d6"}]},"physical":[{"die":20,"face":17}],"reported_by":"pixels-app"}`, auth.Service, 1,
-			[]fairness.Die{die(6, 3, q), die(20, 17, papi)}},
+			[]fairness.Die{die(6, 3, q)}},
 		{"refused before rolling", `{"expr":"1d6+1d0"}`, auth.Anonymous, 0, nil},
 		{"refused after rolling: the dice still count", `{"expr":"1d2e"}`, auth.Anonymous, 0, exploded},
 		{"a refused roll's physical face doesn't count", `{"expr":"1d6","physical":[{"die":20,"face":2}]}`, auth.User, 0, []fairness.Die{die(6, 3, c)}},
@@ -358,7 +359,7 @@ func TestFairnessRecord(t *testing.T) {
 		}
 		src := &quantumFake{Scripted: dice.Scripted{Faces: faces}, q: tc.q}
 		fr := &fakeRecorder{}
-		s := &server{src: func(context.Context) dice.Source { return src }, identify: as(tc.kind, ""), fair: fr}
+		s := &server{src: func(context.Context) dice.Source { return src }, identify: as(tc.kind, "alice"), devices: &fakeDevices{}, history: &fakeHistory{}, fair: fr}
 		rec := httptest.NewRecorder()
 		s.routes().ServeHTTP(rec, httptest.NewRequest("POST", "/api/dice/roll", strings.NewReader(tc.body)))
 		var got []fairness.Die

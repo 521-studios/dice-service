@@ -1,6 +1,6 @@
 # Fairness data
 
-Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series, and `/fairness/export/<date>/<file>` redirects to a short-lived download link for an export (see [build-your-own-client.md](build-your-own-client.md)). `/dice/fairness` charts them.
+Every die the service rolls is recorded. Physical dice (Pixels) never are. At 00:30 UTC the fairness job tests the previous day's dice and writes the results and the raw data. The bucket is `521studios-dice-service-<env>-fairness`. `GET /api/dice/fairness`, `/fairness/{die}` and `/fairness/history` serve the snapshot and the series, and `/fairness/export/<date>/<file>` redirects to a short-lived download link for an export (see [build-your-own-client.md](build-your-own-client.md)). `/dice/fairness` charts them.
 
 | Object | What it holds |
 |---|---|
@@ -10,7 +10,7 @@ Every die the service rolls is recorded. At 00:30 UTC the fairness job tests the
 | `fairness/export/<date>/counts.csv` | `date,die,source,face,count`: the day's exact face counts. Sum the days for any total. |
 | `fairness/export/<date>/sequences/<die>-<source>.bin.gz` | The day's faces in roll order (format below). |
 
-Sources are never pooled: `quantum` (the ANU pool), `csprng` (crypto/rand), `pixels-521` (a physical die read through a 521 app) and `pixels-api` (a physical die a third-party client reported). A registered Pixel is also counted on its own; those counts aren't exported, and only its owner can read them (`GET /api/dice/devices/<pixel_id>/fairness`).
+Sources are never pooled: `quantum` (the ANU pool) and `csprng` (crypto/rand). A registered Pixel has its own separate counts, which aren't exported and which only its owner can read (`GET /api/dice/devices/<pixel_id>/fairness`).
 
 ## Snapshot
 
@@ -25,7 +25,7 @@ One entry per die size and source (`d1` is skipped: it can't be unfair):
 
 The order tests run per stream, never across streams. Each server instance rolls its own stream, and order is exact only within one. A recycled instance can lose up to a minute's faces before they're saved. So the counts are exact, and the sequences are a large sample of them.
 
-`FAIRNESS_ALARM` fires when a quantum or csprng cumulative chi-squared or KS p, or a day's adjusted order p, is below 1e-6. G is reported but doesn't alarm. Physical dice are reported but never alarm: a real die is allowed to be biased.
+`FAIRNESS_ALARM` fires when a quantum or csprng cumulative chi-squared or KS p, or a day's adjusted order p, is below 1e-6. G is reported but doesn't alarm.
 
 ## Sequence format
 

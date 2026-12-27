@@ -142,8 +142,10 @@ func TestDailyJob(t *testing.T) {
 		},
 		{
 			seqItem("SEQ#d6#quantum#2026-12-16", "instA#000000", a0),
-			seqItem("SEQ#d6#quantum#2026-12-16", "instB#000000", []uint16{3, 4}),                                                         // too short to test
-			dayItem("STATS#d6#pixels-521", "2026-12-16", 1, 0, 0, 0, 0, 1),                                                               // too few to test
+			seqItem("SEQ#d6#quantum#2026-12-16", "instB#000000", []uint16{3, 4}), // too short to test
+			dayItem("STATS#d8#csprng", "2026-12-16", 1, 0, 0, 0, 0, 1),           // too few to test
+			dayItem("STATS#d6#pixels-521", "2026-12-16", 9, 9, 9, 9, 9, 9),       // a physical die: never reported
+			seqItem("SEQ#d6#pixels-api#2026-12-16", "instA#000000", a0),
 			dayItem("STATS#d1#csprng", "2026-12-16", 7),                                                                                  // a d1 isn't random
 			seqItem("SEQ#d6#quantum#2026-12-15", "instC#000000", a0),                                                                     // another day
 			dayItem("STATS#x6#quantum", "2026-12-16", 5),                                                                                 // malformed: skipped
@@ -165,7 +167,7 @@ func TestDailyJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(snap.Dice) != 2 {
-		t.Fatalf("dice %+v, want d6 quantum and d6 pixels-521 (no d1)", snap.Dice)
+		t.Fatalf("dice %+v, want d6 quantum and d8 csprng (no d1, no pixels)", snap.Dice)
 	}
 	q := find(t, snap, "d6", "quantum")
 	if q.Day.N != 60 || q.Cumulative.N != 1260 || q.Cumulative.Faces[0] != 210 {
@@ -184,15 +186,20 @@ func TestDailyJob(t *testing.T) {
 	if len(seq.Tests.AutocorrP) != MaxLag || seq.Tests.RunsP < 1e-3 {
 		t.Errorf("a fair stream's order tests: %+v", seq.Tests)
 	}
-	if p := find(t, snap, "d6", "pixels-521"); p.Day.Tests != nil || p.Sequences != nil {
-		t.Errorf("pixels: tests on 2 dice %+v", p)
+	if p := find(t, snap, "d8", "csprng"); p.Day.Tests != nil || p.Sequences != nil {
+		t.Errorf("tests on 2 dice %+v", p)
+	}
+	for k, b := range blobs.objs {
+		if strings.Contains(k, "pixels") || bytes.Contains(b, []byte("pixels")) {
+			t.Errorf("%s has physical dice in it", k)
+		}
 	}
 
 	// Exports: counts first, latest last, then the snapshot item.
 	if blobs.keys[0] != "fairness/export/2026-12-16/counts.csv" || blobs.keys[len(blobs.keys)-1] != "fairness/latest.json" {
 		t.Errorf("write order %v", blobs.keys)
 	}
-	if csv := string(blobs.objs["fairness/export/2026-12-16/counts.csv"]); !strings.Contains(csv, "2026-12-16,d6,quantum,6,10\n") || !strings.Contains(csv, "2026-12-16,d6,pixels-521,6,1\n") {
+	if csv := string(blobs.objs["fairness/export/2026-12-16/counts.csv"]); !strings.Contains(csv, "2026-12-16,d6,quantum,6,10\n") || !strings.Contains(csv, "2026-12-16,d8,csprng,6,1\n") {
 		t.Errorf("counts.csv:\n%s", csv)
 	}
 	if _, ok := blobs.objs["fairness/history/2026-12-16.json"]; !ok {
@@ -219,7 +226,6 @@ func TestAlarms(t *testing.T) {
 	stuck := &SeqResult{Tests: &SeqTests{RunsP: 1e-9, AutocorrP: []float64{1, 1e-7}}}
 	s := Snapshot{Date: "2026-12-16", Dice: []DieResult{
 		{Die: "d6", Source: Quantum, Cumulative: biased, Sequences: stuck},
-		{Die: "d6", Source: Pixels521, Cumulative: biased, Sequences: stuck}, // a real die may be biased
 		{Die: "d6", Source: CSPRNG, Cumulative: counts([]int{500, 500, 500, 500, 500, 500}, 6)},
 	}}
 	got := alarms(s)
@@ -402,7 +408,7 @@ func TestParseDie(t *testing.T) {
 	for _, c := range []struct {
 		die, src string
 		ok       bool
-	}{{"d20", "quantum", true}, {"d1000", "csprng", true}, {"d1001", "csprng", false}, {"d0", "csprng", false}, {"x20", "csprng", false}, {"d20", "", false}, {"d2x", "csprng", false}} {
+	}{{"d20", "quantum", true}, {"d1000", "csprng", true}, {"d1001", "csprng", false}, {"d0", "csprng", false}, {"x20", "csprng", false}, {"d20", "", false}, {"d20", "pixels-521", false}, {"d20", "pixels-api", false}, {"d2x", "csprng", false}} {
 		if _, ok := parseDie(c.die, c.src); ok != c.ok {
 			t.Errorf("parseDie(%q, %q) ok=%v", c.die, c.src, ok)
 		}
