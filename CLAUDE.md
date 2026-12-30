@@ -6,6 +6,7 @@ The 521 dice roller as a service: anyone rolls, every app calls it, and fairness
 ```
 service/cmd/local        plain-HTTP dev server on :8094 (crypto/rand dice; no pool or ANU); `docker compose up` runs it under air. FAIRNESS_DIR=<dir of latest.json, history.json, export/> serves the fairness routes and page from files
 service/cmd/lambda       Lambda entrypoint: loads the origin-verify secret; routes HTTP to internal/api, pool stream records and the daily schedule to the refill
+service/cmd/forget       lists one person's rows as JSON; `-delete` removes them (521-architect delete-my-data.md). A new row that names a person must be found by it: a USER#<sub> pk or an `owner` attribute, or add it there. Each production deletion needs Devon's yes, through the PM
 service/internal/api     HTTP under /api/dice, behind the origin gate; openapi.yaml (embedded, served); page/ is the public /dice/fairness page (embedded; no dependencies, CSP 'self')
 service/internal/auth    token verifier (from EB) + Identify: anonymous, user, PAT, service
 service/internal/fairness every die the RNG rolls (physical dice never: Devon, 2026-12-27; a named Pixel only has its owner-only DEVSTATS#): STATS#d<sides>#<source>/DAY#<date> face counts, SEQ# ordered batches (35-day ttl); daily.go is the 00:30 UTC job (own function, JOB=fairness) → S3 snapshot, history.json series + exports, FAIRNESS_ALARM; read.go serves them to the public GET /api/dice/fairness… routes (5-min instance cache)
