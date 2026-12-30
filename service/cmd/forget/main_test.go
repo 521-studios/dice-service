@@ -21,7 +21,8 @@ import (
 type fake struct {
 	rows    map[string]item // "pk|sk"
 	deleted []string
-	failAt  int // fail this delete, counting from 1
+	failAt  int   // fail this delete, counting from 1
+	scanErr error // fail the scan after its first page
 }
 
 func s(v string) types.AttributeValue { return &types.AttributeValueMemberS{Value: v} }
@@ -29,8 +30,12 @@ func s(v string) types.AttributeValue { return &types.AttributeValueMemberS{Valu
 func key(it item) string { return str(it["pk"]) + "|" + str(it["sk"]) }
 
 func (f *fake) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
-	if aws.ToString(in.FilterExpression) != "pk = :user OR #o = :sub OR begins_with(pk, :stats)" || in.ExpressionAttributeNames["#o"] != "owner" {
-		panic("unexpected filter")
+	if aws.ToString(in.FilterExpression) != "pk = :user OR #o = :sub OR begins_with(pk, :stats)" || in.ExpressionAttributeNames["#o"] != "owner" ||
+		aws.ToString(in.TableName) != "t" || !aws.ToBool(in.ConsistentRead) {
+		panic("unexpected scan")
+	}
+	if f.scanErr != nil && in.ExclusiveStartKey != nil {
+		return nil, f.scanErr
 	}
 	v := in.ExpressionAttributeValues
 	for _, k := range slices.Sorted(maps.Keys(f.rows)) {
@@ -47,6 +52,9 @@ func (f *fake) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dynamo
 }
 
 func (f *fake) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
+	if aws.ToString(in.TableName) != "t" {
+		panic("unexpected table")
+	}
 	if f.failAt > 0 && len(f.deleted)+1 == f.failAt {
 		return nil, errors.New("throttled")
 	}
@@ -161,7 +169,6 @@ func TestDeleteForgetsOnePersonOnly(t *testing.T) {
 	}
 }
 
-// However far a failed run got, the next one finishes the job.
 func TestDeleteAgainAfterAFailure(t *testing.T) {
 	for n := 1; n <= len(person("1", "px1")); n++ {
 		f := table(append(person("1", "px1"), others()...)...)
@@ -179,7 +186,6 @@ func TestDeleteAgainAfterAFailure(t *testing.T) {
 	}
 }
 
-// A lock that changed hands after the scan isn't deleted.
 func TestDeleteLeavesALockSomeoneElseTook(t *testing.T) {
 	f := table(person("1", "px1")...)
 	db := &stolen{fake: f}
@@ -191,7 +197,6 @@ func TestDeleteLeavesALockSomeoneElseTook(t *testing.T) {
 	}
 }
 
-// stolen gives px1 to person 10 once deleting starts.
 type stolen struct{ *fake }
 
 func (f *stolen) DeleteItem(ctx context.Context, in *dynamodb.DeleteItemInput, o ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
@@ -199,9 +204,34 @@ func (f *stolen) DeleteItem(ctx context.Context, in *dynamodb.DeleteItemInput, o
 	return f.fake.DeleteItem(ctx, in, o...)
 }
 
+func TestAFailedScanDeletesAndListsNothing(t *testing.T) {
+	for _, del := range []bool{false, true} {
+		f := table(person("1", "px1")...)
+		f.scanErr = errors.New("throttled")
+		var out bytes.Buffer
+		if err := forget(context.Background(), f, "t", "1", del, &out, &bytes.Buffer{}); !errors.Is(err, f.scanErr) {
+			t.Errorf("delete=%v: err = %v", del, err)
+		}
+		if out.Len() != 0 || len(f.deleted) != 0 {
+			t.Errorf("delete=%v: printed %q, deleted %v", del, out.String(), f.deleted)
+		}
+	}
+}
+
 func TestListRefusesATypeItCantPrint(t *testing.T) {
-	f := table(item{"pk": s("USER#1"), "sk": s("ROLL#1"), "x": &types.AttributeValueMemberBOOL{Value: true}})
-	if err := forget(context.Background(), f, "t", "1", false, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
-		t.Error("no error")
+	flag := &types.AttributeValueMemberBOOL{Value: true}
+	for _, x := range []types.AttributeValue{flag, &types.AttributeValueMemberM{Value: item{"y": flag}}} {
+		f := table(item{"pk": s("USER#1"), "sk": s("ROLL#1"), "x": x})
+		if err := forget(context.Background(), f, "t", "1", false, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+			t.Errorf("no error for %T", x)
+		}
+	}
+}
+
+func TestListPrintsADocThatIsntJSONAsText(t *testing.T) {
+	f := table(item{"pk": s("USER#1"), "sk": s("ROLL#1"), "doc": s("{broken")})
+	var out bytes.Buffer
+	if err := forget(context.Background(), f, "t", "1", false, &out, &bytes.Buffer{}); err != nil || !strings.Contains(out.String(), `"{broken"`) {
+		t.Errorf("err %v, printed %s", err, out.String())
 	}
 }
