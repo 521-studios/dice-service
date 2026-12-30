@@ -43,7 +43,7 @@ Notation is DiceBag's, with dice up to d1000:
 
 ## Signed-in rolls and history
 
-Send a 521 sign-in token as `Authorization: Bearer <token>` (or `X-Access-Token`). The roll is kept in your history for 90 days:
+Send a 521 sign-in access token (not the ID token) as `Authorization: Bearer <token>` (or `X-Access-Token`). The roll is kept in your history for 90 days:
 
 ```bash
 curl -s 'https://<521 host>/api/dice/rolls?limit=20' -H "Authorization: Bearer $TOKEN"

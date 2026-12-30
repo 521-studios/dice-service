@@ -238,7 +238,7 @@ func fetchJWKS(ctx context.Context, client *http.Client, url string) (jwk.Set, e
 }
 
 // verify parses and validates a raw token: signature (against the current
-// JWKS), issuer, expiry and, when audience is set, aud.
+// JWKS), issuer, expiry and, when audience is set, aud. It refuses ID tokens.
 func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token, error) {
 	set, err := v.keys(ctx)
 	if err != nil {
@@ -253,7 +253,16 @@ func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token,
 	if audience != "" {
 		opts = append(opts, jwt.WithAudience(audience))
 	}
-	return jwt.ParseString(raw, opts...)
+	tok, err := jwt.ParseString(raw, opts...)
+	if err != nil {
+		return nil, err
+	}
+	// An ID token has the same iss, aud and key as an access token; only it has azp.
+	// It travels in the sign-out URL (id_token_hint), so it must not work here (bdbgo).
+	if _, ok := tok.Get("azp"); ok {
+		return nil, errors.New("an ID token is not a bearer token")
+	}
+	return tok, nil
 }
 
 // ServiceTokenHeader carries a service (client-credentials) token. User tokens
