@@ -14,7 +14,7 @@ components:
     user:
       type: http
       scheme: bearer
-      description: A 521 sign-in token, or a personal access token (aud dice-<env>-api; dice.write to roll, dice.read for your history and luck). Authorization Bearer, or X-Access-Token.
+      description: A 521 sign-in access token (never the ID token), or a personal access token (aud dice-<env>-api; dice.write to roll, dice.read for your history and luck). Authorization Bearer, or X-Access-Token.
     service:
       type: apiKey
       in: header

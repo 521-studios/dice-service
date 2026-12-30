@@ -36,6 +36,7 @@ func TestIdentify(t *testing.T) {
 	spa := mint("encounter-builder-web", "", 15*time.Minute)
 	pat := mint("dice-test-api", "dice.read dice.write", time.Hour)
 	svc := mint("dice-test-svc", "dice:roll", 5*time.Minute)
+	idToken := tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Claim("azp", tp.audience) }) // spa plus azp
 
 	for _, tc := range []struct {
 		name    string
@@ -48,6 +49,8 @@ func TestIdentify(t *testing.T) {
 		{"PAT", map[string]string{"Authorization": "Bearer " + pat}, PAT},
 		{"service", map[string]string{ServiceTokenHeader: svc}, Service},
 		{"bad token is refused, not anonymous", map[string]string{"Authorization": "Bearer nope"}, ""},
+		{"ID token as a bearer", map[string]string{"Authorization": "Bearer " + idToken}, ""},
+		{"ID token in X-Access-Token", map[string]string{"X-Access-Token": idToken}, ""},
 		{"unlisted audience", map[string]string{"Authorization": "Bearer " + mint("party-treasure-web", "", time.Minute)}, ""},
 		{"PAT without the scope", map[string]string{"Authorization": "Bearer " + mint("dice-test-api", "dice.read", time.Hour)}, scoped},
 		{"service token as a bearer", map[string]string{"Authorization": "Bearer " + svc}, ""},
