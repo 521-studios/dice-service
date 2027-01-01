@@ -2,7 +2,7 @@
 
 Go reviewers for dice-service (`service/` Go module, `terraform/` app layer). Copied from party-treasure-api's roster; `terraform-reviewer` and `complexity-reviewer` are adapted to this repo.
 
-**Extra:** `dice-correctness-reviewer` (opus) covers sampler exactness, stats checked against scipy, and DiceBag/lets-roll fidelity. Spawn it on every change to `internal/dice`, `internal/stats` or a `Source`.
+**Extra:** `dice-correctness-reviewer` (opus) covers sampler exactness, stats checked against scipy, and DiceBag/lets-roll fidelity. Spawn it on every change to `dice`, `internal/stats` or a `Source`.
 
 **Dropped defaults:** `silent-failure-hunter` (covered by error-handling-reviewer), `comment-analyzer` (clarity-reviewer), `code-simplifier` (complexity-reviewer + dead-code-reviewer). Kept as starters: `code-reviewer`, `pr-test-analyzer`, `type-design-analyzer`.
 

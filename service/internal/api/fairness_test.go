@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/fairness"
 )
 
 // fakeStats serves its values by key; a missing key is ErrNotFound and

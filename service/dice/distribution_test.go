@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/stats"
+	"github.com/521-studios/dice-service/service/internal/stats"
 )
 
 // The seeded distribution battery: 10⁶ rolls per die through the full

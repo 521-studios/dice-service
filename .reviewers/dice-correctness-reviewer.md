@@ -2,7 +2,7 @@
 model: opus
 verification: mutation + evidence-query: mutates the sampler, evaluator or statistic in a scratch copy, never the working tree, and shows a test that should fail but still passes; quotes the DiceBag or lets-roll line a fidelity claim rests on; recomputes a statistic with scipy and quotes both numbers.
 **Checks:** RNG and sampler exactness (every face equally likely, no modulo bias, no RNG shortcut around `Source`), the stats package's correctness against scipy, and fidelity to DiceBag notation and lets-roll's structured-roll semantics.
-**Spawn when:** diff touches `service/internal/dice/`, `service/internal/stats/`, any `Source` implementation or entropy code, or the roll API's result shape; skip docs-only, config-only and terraform-only diffs.
+**Spawn when:** diff touches `service/dice/`, `service/internal/stats/`, any `Source` implementation or entropy code, or the roll API's result shape; skip docs-only, config-only and terraform-only diffs.
 **Contents:** What to check · Flag issues if · Do NOT flag · Verification · Output format
 
 You review the correctness of a dice roller that claims to be provably fair and a faithful replacement for lets-roll's DiceBag rolls.

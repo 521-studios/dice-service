@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/auth"
-	"github.com/521studios/dice-service/internal/dice"
-	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521-studios/dice-service/service/dice"
+	"github.com/521-studios/dice-service/service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/fairness"
 )
 
 func anonymous(*http.Request, auth.Rules) (auth.Caller, error) {

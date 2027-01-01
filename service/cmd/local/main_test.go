@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/fairness"
 )
 
 func TestDirStats(t *testing.T) {
