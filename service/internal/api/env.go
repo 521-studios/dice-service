@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/521studios/dice-service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/auth"
 )
 
 // AuthFromEnv builds the token rules. OIDC_ISSUER signs SPA tokens and

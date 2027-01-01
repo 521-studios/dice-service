@@ -19,7 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521-studios/dice-service/service/dice"
 )
 
 const (

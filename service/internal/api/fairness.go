@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/fairness"
 )
 
 // Stats serves the fairness job's public JSON and links to its raw

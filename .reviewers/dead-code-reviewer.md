@@ -11,7 +11,7 @@ Review PRs for **dead code introduction**. Go's compiler catches unused *locals*
 
 1. **Unused package-level vars / consts**: declarations at package scope that nothing reads after the PR.
 2. **Unused unexported functions and methods**: `func lowerCase(...)` that nothing in the package calls.
-3. **Unused exported identifiers**: every package is under `service/internal/` or `service/cmd/`, so there are no external importers: an exported identifier with no non-test reference is dead (JSON struct-tag use is the exception).
+3. **Unused exported identifiers**: only `service/dice` can be imported by other repos (play-service does), so never flag its exported API. Everything else is under `service/internal/` or `service/cmd/`: there, an exported identifier with no non-test reference is dead (JSON struct-tag use is the exception).
 4. **Unused types**: `type foo struct {...}` with no references in the workspace.
 5. **Orphaned test helpers**: functions in `*_test.go` that no test calls.
 6. **Commented-out code**: blocks of code commented with `//` left in the file. Delete; git history preserves it.

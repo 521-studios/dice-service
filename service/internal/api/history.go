@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/521studios/dice-service/internal/auth"
-	"github.com/521studios/dice-service/internal/history"
+	"github.com/521-studios/dice-service/service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/history"
 	"github.com/oklog/ulid/v2"
 )
 

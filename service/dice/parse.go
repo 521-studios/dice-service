@@ -10,6 +10,8 @@
 //
 // Spaces are allowed between tokens. A repeated option keeps its last value.
 // An option value of 0 turns the option off, as in DiceBag.
+//
+// Other services import this package, so it uses only the standard library.
 package dice
 
 import (

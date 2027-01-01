@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/stats"
+	"github.com/521-studios/dice-service/service/internal/stats"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
