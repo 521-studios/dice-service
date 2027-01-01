@@ -23,23 +23,24 @@ const maxBody = 64 << 10
 
 // rollRequest is POST /api/dice/roll: exactly one of Expr or Structured.
 type rollRequest struct {
-	Expr       string           `json:"expr"`
-	Label      string           `json:"label"`
-	Structured *dice.Structured `json:"structured"`
-	Physical   []dice.Physical  `json:"physical"`
+	Expr       string           `json:"expr,omitempty"`
+	Label      string           `json:"label,omitempty"`
+	Structured *dice.Structured `json:"structured,omitempty"`
+	Physical   []dice.Physical  `json:"physical,omitempty"`
 	// OnBehalfOf is the user a service caller rolls for. Only a service
 	// token may set it: the dice:roll registration is the trust boundary.
-	OnBehalfOf string `json:"on_behalf_of"`
+	OnBehalfOf string `json:"on_behalf_of,omitempty"`
 	// ReportedBy "pixels-app": a service passing on a face the Pixels phone
 	// app sent it (lets-roll, for a bound die). Checked, but it changes nothing.
-	ReportedBy string `json:"reported_by"`
+	ReportedBy string `json:"reported_by,omitempty"`
 	// RollID is a service's own id for a roll on a user's behalf, so that
 	// asking again returns the same roll.
-	RollID string `json:"roll_id"`
+	RollID string `json:"roll_id,omitempty"`
 }
 
 // digest identifies the request behind a caller-chosen roll id: the same one
 // again, or the id reused for something else. "" when dice chose the id.
+// A new rollRequest field needs omitempty, or stored digests stop matching.
 func (r rollRequest) digest(via string) (string, error) {
 	if r.RollID == "" {
 		return "", nil
@@ -233,7 +234,7 @@ func (s *server) rollFor(ctx context.Context, w http.ResponseWriter, owner, via 
 		err := s.history.Put(ctx, owner, rec)
 		// The same id was rolled while this one was rolling: that's the roll,
 		// and these dice were never anyone's, so they aren't counted.
-		if errors.Is(err, history.ErrExists) && s.repeat(ctx, w, owner, id, digest) {
+		if req.RollID != "" && errors.Is(err, history.ErrExists) && s.repeat(ctx, w, owner, id, digest) {
 			return true
 		}
 		if err != nil {

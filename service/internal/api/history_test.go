@@ -165,6 +165,31 @@ func TestRollIDRepeats(t *testing.T) {
 	}
 }
 
+// The repeat must match in every part of the request, and a die that has
+// changed hands since doesn't matter to it.
+func TestRollIDPhysicalAndStructured(t *testing.T) {
+	body := func(face, formula string) string {
+		return `{"structured":{"formulas":[{"formula":"1d20` + formula + `"}]},"physical":[{"die":20,"face":` + face + `,"device_id":"px20"}],"on_behalf_of":"alice","roll_id":"` + aRollID + `"}`
+	}
+	s := rollIDServer(&fakeHistory{}, &fakeRecorder{})
+	if rec := serve(s, "POST", "/api/dice/roll", body("9", "")); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	s.devices = nil // would panic if the repeat checked the die again
+	for _, tc := range []struct {
+		name, body string
+		code       int
+	}{
+		{"again", body("9", ""), 200},
+		{"another face", body("10", ""), 409},
+		{"another formula", body("9", "+1"), 409},
+	} {
+		if rec := serve(s, "POST", "/api/dice/roll", tc.body); rec.Code != tc.code {
+			t.Errorf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+	}
+}
+
 // Two requests with one id both start rolling; the first to save is the roll.
 func TestRollIDRace(t *testing.T) {
 	for _, tc := range []struct {
@@ -201,6 +226,7 @@ func TestRollIDRefused(t *testing.T) {
 		{"anonymous", anonymous, &fakeHistory{}, `{"expr":"1d6","roll_id":"` + aRollID + `"}`, 400},
 		{"a service for itself", as(auth.Service, "x"), &fakeHistory{}, `{"expr":"1d6","roll_id":"` + aRollID + `"}`, 400},
 		{"not a ULID", as(auth.Service, "x"), &fakeHistory{}, `{"expr":"1d6","on_behalf_of":"u1","roll_id":"7"}`, 400},
+		{"26 letters, not a ULID", as(auth.Service, "x"), &fakeHistory{}, `{"expr":"1d6","on_behalf_of":"u1","roll_id":"01ARZ3NDEKTSV4RRFFQ69G5FUU"}`, 400},
 		{"an id dice chose", as(auth.Service, "x"), &fakeHistory{puts: []put{{"u1", history.Record{RollID: aRollID}}}}, `{"expr":"1d6","on_behalf_of":"u1","roll_id":"` + aRollID + `"}`, 409},
 		{"history can't be read", as(auth.Service, "x"), &fakeHistory{getErr: boom}, `{"expr":"1d6","on_behalf_of":"u1","roll_id":"` + aRollID + `"}`, 500},
 	} {

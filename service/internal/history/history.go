@@ -59,7 +59,8 @@ func (s *Store) now() time.Time {
 }
 
 // Put stores rec under sub. A roll id that's already stored is ErrExists,
-// never an overwrite.
+// never an overwrite. The AWS SDK retries a write whose answer was lost, so a
+// row that's exactly rec (its time is to the nanosecond) is this Put's own.
 func (s *Store) Put(ctx context.Context, sub string, rec Record) error {
 	doc, err := json.Marshal(rec)
 	if err != nil {
@@ -75,9 +76,14 @@ func (s *Store) Put(ctx context.Context, sub string, rec Record) error {
 		TableName:           aws.String(s.Table),
 		Item:                item,
 		ConditionExpression: aws.String("attribute_not_exists(pk)"),
+
+		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
 	})
 	var exists *types.ConditionalCheckFailedException
 	if errors.As(err, &exists) {
+		if old, ok := exists.Item["doc"].(*types.AttributeValueMemberS); ok && old.Value == string(doc) {
+			return nil
+		}
 		return ErrExists
 	}
 	if err != nil {

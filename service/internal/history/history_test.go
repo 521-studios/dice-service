@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,8 +40,12 @@ func (f *fake) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*
 	if f.rows[pk] == nil {
 		f.rows[pk] = map[string]map[string]types.AttributeValue{}
 	}
-	if _, dup := f.rows[pk][sk]; dup && aws.ToString(in.ConditionExpression) == "attribute_not_exists(pk)" {
-		return nil, &types.ConditionalCheckFailedException{}
+	if old, dup := f.rows[pk][sk]; dup && aws.ToString(in.ConditionExpression) == "attribute_not_exists(pk)" {
+		e := &types.ConditionalCheckFailedException{}
+		if in.ReturnValuesOnConditionCheckFailure == types.ReturnValuesOnConditionCheckFailureAllOld {
+			e.Item = old
+		}
+		return nil, e
 	}
 	f.rows[pk][sk] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
@@ -161,6 +166,19 @@ func TestGet(t *testing.T) {
 	}
 	if got, err := st.Get(ctx, "u1", "01A"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v %v, want %+v", got, err, want)
+	}
+	if b, _ := json.Marshal(want); strings.Contains(string(b), "digest") {
+		t.Errorf("the roll list would show the digest: %s", b)
+	}
+	// The SDK retrying a write that had landed isn't a repeat; the same roll
+	// made a nanosecond later is.
+	if err := st.Put(ctx, "u1", want); err != nil {
+		t.Errorf("our own row again: %v", err)
+	}
+	later := want
+	later.At = later.At.Add(1)
+	if err := st.Put(ctx, "u1", later); !errors.Is(err, ErrExists) {
+		t.Errorf("another roll with the id: %v, want ErrExists", err)
 	}
 	for _, k := range [][2]string{{"u1", "01B"}, {"u2", "01A"}} {
 		if _, err := st.Get(ctx, k[0], k[1]); !errors.Is(err, ErrNotFound) {
