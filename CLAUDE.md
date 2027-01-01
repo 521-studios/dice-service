@@ -74,8 +74,9 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 
 ares is shared and runs production containers; unthrottled test runs overloaded it on 2026-12-17. On ares every Go build or test, including reviewers', runs as:
 ```
-GOFLAGS=-p=4 GOMAXPROCS=4 nice -n 19 ionice -c3 go test -p 4 -parallel 4 ./internal/<pkg>
+GOFLAGS=-p=4 GOMAXPROCS=4 systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 nice -n 19 ionice -c3 go test -p 4 -parallel 4 ./internal/<pkg>
 ```
+- Exit 143 ("Terminated") or 137 means the run hit the 2G memory cap: look into it, don't just rerun. Raise the cap only where a run needs it.
 - Check `cat /proc/pressure/memory` first, and wait if `full avg10` is above 5.
 - Don't run test rounds back to back.
 - Review-loop reviewers that run tests or mutations go one at a time.
