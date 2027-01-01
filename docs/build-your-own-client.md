@@ -68,7 +68,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 ## Backends rolling for users
 
-A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. If someone at your end is acting as that user, add `"acted_by": "<their sub>"` and `"acted_sid": "<your app>:<session id>"`, always both; they're logged and never shown. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
+A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. If someone at your end is acting as that user, add `"acted_by": "<their sub>"` and `"acted_sid": "<your app>:<session id>"`, always both (if the acting-as came to you in a 521 token, send its `act.sub` and `sid` unchanged, with no prefix); they're logged and never shown. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 

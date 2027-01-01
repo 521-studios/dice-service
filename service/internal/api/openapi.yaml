@@ -89,7 +89,7 @@ components:
         acted_sid:
           type: string
           example: "lets-roll:42"
-          description: Service tokens only, required with acted_by. The service's own id for that acting-as session, prefixed with the service's name.
+          description: Service tokens only, required with acted_by. The acting-as session. The service's own id for it, prefixed with the service's name; or, if it came in a 521 token, that token's sid unchanged.
         reported_by:
           type: string
           enum: [pixels-app]
