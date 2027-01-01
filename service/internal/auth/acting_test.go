@@ -9,8 +9,8 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
-// A token says who is acting as its subject. One whose act names nobody is
-// refused, whatever kind of token it is.
+// A token says who is acting as its subject. One whose act names nobody,
+// or has no session, is refused, whatever kind of token it is.
 func TestIdentifyActing(t *testing.T) {
 	tp := newTestProvider(t)
 	defer tp.close()
@@ -32,9 +32,12 @@ func TestIdentifyActing(t *testing.T) {
 		"someone acting":       {map[string]any{"act": admin, "sid": "s1"}, true, "7", "s1"},
 		"null":                 {map[string]any{"act": nil, "sid": "s1"}, false, "", ""},
 		"no sub":               {map[string]any{"act": map[string]any{}, "sid": "s1"}, false, "", ""},
-		"empty sub":            {map[string]any{"act": map[string]any{"sub": ""}}, false, "", ""},
-		"sub not a string":     {map[string]any{"act": map[string]any{"sub": 7}}, false, "", ""},
-		"not an object":        {map[string]any{"act": "7"}, false, "", ""},
+		"empty sub":            {map[string]any{"act": map[string]any{"sub": ""}, "sid": "s1"}, false, "", ""},
+		"sub not a string":     {map[string]any{"act": map[string]any{"sub": 7}, "sid": "s1"}, false, "", ""},
+		"not an object":        {map[string]any{"act": "7", "sid": "s1"}, false, "", ""},
+		"no sid":               {map[string]any{"act": admin}, false, "", ""},
+		"empty sid":            {map[string]any{"act": admin, "sid": ""}, false, "", ""},
+		"sid not a string":     {map[string]any{"act": admin, "sid": 1}, false, "", ""},
 	} {
 		for _, k := range []struct {
 			kind               CallerKind

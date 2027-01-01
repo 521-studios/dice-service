@@ -18,9 +18,13 @@ import (
 )
 
 // fakeHooks: alice has hook "521_hook_alice"; err fails every call.
-type fakeHooks struct{ err error }
+type fakeHooks struct {
+	err    error
+	minted int // Mint calls
+}
 
 func (f *fakeHooks) Mint(_ context.Context, sub string) (string, time.Time, error) {
+	f.minted++
 	return hooks.Prefix + sub, time.Unix(0, 0), f.err
 }
 

@@ -26,9 +26,7 @@ type Caller struct {
 // newCaller is the caller of a token verify has passed.
 func newCaller(kind CallerKind, tok jwt.Token) Caller {
 	c := Caller{Kind: kind, Sub: tok.Subject()}
-	if c.Actor, _ = actor(tok); c.Actor != "" {
-		c.Session, _ = tok.PrivateClaims()["sid"].(string)
-	}
+	c.Actor, c.Session, _ = actor(tok)
 	return c
 }
 

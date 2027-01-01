@@ -85,7 +85,11 @@ components:
           description: Service tokens only. The user (sub) the roll is for; it goes to their history.
         acted_by:
           type: string
-          description: Service tokens only, with on_behalf_of. The user (sub) who is acting as that person. It's logged, and no answer shows it.
+          description: Service tokens only, with on_behalf_of and acted_sid. The user (sub) who is acting as that person. It's logged, and no answer shows it.
+        acted_sid:
+          type: string
+          example: "lets-roll:42"
+          description: Service tokens only, required with acted_by. The service's own id for that acting-as session, prefixed with the service's name.
         reported_by:
           type: string
           enum: [pixels-app]

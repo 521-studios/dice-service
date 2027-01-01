@@ -66,8 +66,10 @@ func TestActingAs(t *testing.T) {
 					}
 					return c, nil
 				},
-				devices: &fakeDevices{}, hooks: &fakeHooks{},
+				devices: &fakeDevices{},
 			}
+			hk := &fakeHooks{}
+			s.hooks = hk
 			var code int
 			var body string
 			lines := actingLog(t, func() {
@@ -78,8 +80,8 @@ func TestActingAs(t *testing.T) {
 			if (code == http.StatusForbidden) != (tc.refused && actor != "") || code == http.StatusUnauthorized {
 				t.Errorf("%s: %d %s", name, code, body)
 			}
-			if tc.refused && actor != "" && strings.Contains(body, "hook_token") {
-				t.Errorf("%s: answered with a token", name)
+			if want := tc.refused && actor == ""; (hk.minted == 1) != want {
+				t.Errorf("%s: made %d webhook tokens", name, hk.minted)
 			}
 			if !tc.write || actor == "" {
 				if len(lines) != 0 {
@@ -107,10 +109,12 @@ func TestRollActedBy(t *testing.T) {
 		body string
 		code int
 	}{
-		{auth.Service, `{"expr":"1d6","on_behalf_of":"alice","acted_by":"7"}`, 200},
-		{auth.Service, `{"expr":"1d6","acted_by":"7"}`, 400},
-		{auth.User, `{"expr":"1d6","acted_by":"7"}`, 400},
-		{auth.User, `{"expr":"1d6","on_behalf_of":"alice","acted_by":"7"}`, 400},
+		{auth.Service, `{"expr":"1d6","on_behalf_of":"alice","acted_by":"7","acted_sid":"lr:1"}`, 200},
+		{auth.Service, `{"expr":"1d6","acted_by":"7","acted_sid":"lr:1"}`, 400},
+		{auth.Service, `{"expr":"1d6","on_behalf_of":"alice","acted_by":"7"}`, 400},
+		{auth.Service, `{"expr":"1d6","on_behalf_of":"alice","acted_sid":"lr:1"}`, 400},
+		{auth.User, `{"expr":"1d6","acted_by":"7","acted_sid":"lr:1"}`, 400},
+		{auth.User, `{"expr":"1d6","on_behalf_of":"alice","acted_by":"7","acted_sid":"lr:1"}`, 400},
 	} {
 		lines := actingLog(t, func() {
 			code, out := postAs(t, as(tc.kind, "lets-roll"), tc.body, 3)
@@ -122,7 +126,7 @@ func TestRollActedBy(t *testing.T) {
 			if len(lines) != 0 {
 				t.Errorf("%s %s: logged %v", tc.kind, tc.body, lines)
 			}
-		} else if len(lines) != 1 || lines[0]["act"] != "7" || lines[0]["sub"] != "alice" {
+		} else if len(lines) != 1 || lines[0]["act"] != "7" || lines[0]["sub"] != "alice" || lines[0]["sid"] != "lr:1" {
 			t.Errorf("%s %s: logged %v", tc.kind, tc.body, lines)
 		}
 	}
