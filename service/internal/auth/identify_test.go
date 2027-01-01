@@ -1,42 +1,29 @@
 package auth
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestIdentify(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	v := tp.verifier(t)
+	t.Parallel()
+	iss := newIssuer(t)
+	v := NewVerifier(iss.URL)
 	id := Identifier{Users: v, Services: v}
-	rules := Rules{
-		UserAudiences:   []string{"lets-roll-web", "encounter-builder-web"},
-		PATAudience:     "dice-test-api",
-		PATScope:        "dice.write",
-		ServiceAudience: "dice-test-svc",
-		ServiceScope:    "dice:roll",
-	}
+	rules := testRules
 	mint := func(aud, scope string, ttl time.Duration) string {
-		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			b = b.Audience([]string{aud}).Expiration(time.Now().Add(ttl))
-			if scope != "" {
-				b = b.Claim("scope", scope)
-			}
-			return b
-		})
+		return iss.mint(t, jwt.MapClaims{"aud": []string{aud}, "scope": scope, "exp": time.Now().Add(ttl).Unix()})
 	}
 	const scoped CallerKind = "scoped"
 	spa := mint("encounter-builder-web", "", 15*time.Minute)
 	pat := mint("dice-test-api", "dice.read dice.write", time.Hour)
 	svc := mint("dice-test-svc", "dice:roll", 5*time.Minute)
-	idToken := tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Claim("azp", tp.audience) }) // spa plus azp
+	idToken := iss.mint(t, jwt.MapClaims{"azp": "encounter-builder-web"})
 
 	for _, tc := range []struct {
 		name    string
@@ -56,8 +43,12 @@ func TestIdentify(t *testing.T) {
 		{"service token as a bearer", map[string]string{"Authorization": "Bearer " + svc}, ""},
 		{"user token as a service token", map[string]string{ServiceTokenHeader: spa}, ""},
 		{"service token without the scope", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "eb:pull", 5*time.Minute)}, scoped},
-		{"service token with no exp", map[string]string{ServiceTokenHeader: tp.mintNoExp(t, "dice-test-svc")}, ""},
+		{"service token with no exp", map[string]string{ServiceTokenHeader: iss.mint(t, jwt.MapClaims{"aud": "dice-test-svc", "scope": "dice:roll", "exp": nil})}, ""},
 		{"service token living too long", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "dice:roll", time.Hour)}, ""},
+		{"service token for another service", map[string]string{ServiceTokenHeader: mint("membership-test-svc", "dice:roll", time.Minute)}, ""},
+		{"service token with azp", map[string]string{ServiceTokenHeader: iss.mint(t, jwt.MapClaims{"aud": "dice-test-svc", "scope": "dice:roll", "exp": time.Now().Add(time.Minute).Unix(), "azp": "x"})}, ""},
+		{"scopes are whole words", map[string]string{ServiceTokenHeader: mint("dice-test-svc", "dice:rolls xdice:roll", time.Minute)}, scoped},
+		{"no audience", map[string]string{"Authorization": "Bearer " + iss.mint(t, jwt.MapClaims{"aud": nil})}, ""},
 		{"two credentials", map[string]string{ServiceTokenHeader: svc, "Authorization": "Bearer " + spa}, ""},
 	} {
 		r := httptest.NewRequest("POST", "/api/dice/roll", nil)
@@ -73,7 +64,7 @@ func TestIdentify(t *testing.T) {
 			t.Errorf("%s: got %+v, %v; want refused", tc.name, c, err)
 		case tc.kind != "" && tc.kind != scoped && (err != nil || c.Kind != tc.kind):
 			t.Errorf("%s: got %+v, %v; want %s", tc.name, c, err, tc.kind)
-		case tc.kind == User || tc.kind == PAT:
+		case tc.kind == User || tc.kind == PAT || tc.kind == Service:
 			if c.Sub != "42" {
 				t.Errorf("%s: sub %q", tc.name, c.Sub)
 			}
@@ -113,15 +104,12 @@ func TestIdentify(t *testing.T) {
 // Users and services can trust different issuers: each token is checked
 // only against its own kind's issuer.
 func TestIdentifySplitIssuers(t *testing.T) {
-	users, svcs := newTestProvider(t), newTestProvider(t)
-	defer users.close()
-	defer svcs.close()
-	id := Identifier{Users: users.verifier(t), Services: svcs.verifier(t)}
+	t.Parallel()
+	users, svcs := newIssuer(t), newIssuer(t)
+	id := Identifier{Users: NewVerifier(users.URL), Services: NewVerifier(svcs.URL)}
 	rules := Rules{UserAudiences: []string{"lets-roll-web"}, ServiceAudience: "dice-test-svc", ServiceScope: "dice:roll"}
-	mint := func(tp *testProvider, aud, scope string) string {
-		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return b.Audience([]string{aud}).Claim("scope", scope).Expiration(time.Now().Add(time.Minute))
-		})
+	mint := func(i *issuer, aud, scope string) string {
+		return i.mint(t, jwt.MapClaims{"aud": aud, "scope": scope, "exp": time.Now().Add(time.Minute).Unix()})
 	}
 	for _, tc := range []struct {
 		name, header, tok string
@@ -140,47 +128,20 @@ func TestIdentifySplitIssuers(t *testing.T) {
 	}
 }
 
-// An issuer that can't be reached isn't a verdict on the credential: it's
+// Keys that can't be fetched aren't a verdict on the credential: it's
 // ErrUnavailable (a 500), never ErrUnauthorized, for both kinds of token.
 func TestIdentifyIssuerDown(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	tp.down.Store(true) // discovery 503s, at startup and on every retry
-	v := tp.verifier(t)
+	t.Parallel()
+	iss := newIssuer(t)
+	iss.status = 503
+	v := NewVerifier(iss.URL)
 	id := Identifier{Users: v, Services: v}
-	rules := Rules{UserAudiences: []string{"lets-roll-web"}, ServiceAudience: "dice-test-svc", ServiceScope: "dice:roll"}
-	mint := func(aud, scope string) string {
-		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
-			return b.Audience([]string{aud}).Claim("scope", scope).Expiration(time.Now().Add(time.Minute))
-		})
-	}
-	for name, h := range map[string][2]string{
-		"user":    {"Authorization", "Bearer " + mint("lets-roll-web", "")},
-		"service": {ServiceTokenHeader, mint("dice-test-svc", "dice:roll")},
+	for name, r := range map[string]*http.Request{
+		"user":    bearer("Authorization", "Bearer "+iss.mint(t, nil)),
+		"service": bearer(ServiceTokenHeader, iss.mint(t, jwt.MapClaims{"aud": "dice-test-svc", "scope": "dice:roll"})),
 	} {
-		r := httptest.NewRequest("POST", "/", nil)
-		r.Header.Set(h[0], h[1])
-		_, err := id.Identify(r, rules)
-		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
+		if _, err := id.Identify(r, testRules); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
 			t.Errorf("%s: %v, want ErrUnavailable only", name, err)
 		}
-	}
-}
-
-// Discovery works but the keys can't be fetched: still ErrUnavailable.
-func TestIdentifyJWKSDown(t *testing.T) {
-	tp := newTestProvider(t)
-	defer tp.close()
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
-	v, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, JWKSURL: dead.URL + "/keys"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", "/", nil)
-	r.Header.Set("Authorization", "Bearer "+tp.mint(t, nil))
-	_, err = Identifier{Users: v}.Identify(r, Rules{UserAudiences: []string{"encounter-builder-web"}})
-	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrUnauthorized) {
-		t.Errorf("%v, want ErrUnavailable only", err)
 	}
 }

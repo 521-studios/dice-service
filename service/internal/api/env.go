@@ -1,8 +1,6 @@
 package api
 
 import (
-	"context"
-	"log"
 	"os"
 	"strings"
 
@@ -15,7 +13,7 @@ import (
 // ids. PATs (aud dice-<env>-api) need dice.write to roll and dice.read for
 // history; auth-service mints them, so they're verified against OIDC_ISSUER.
 // With no issuer, only anonymous rolls are accepted.
-func AuthFromEnv(ctx context.Context) Auth {
+func AuthFromEnv() Auth {
 	env := os.Getenv("ENV")
 	issuer := os.Getenv("OIDC_ISSUER")
 	svcIssuer := os.Getenv("SVC_OIDC_ISSUER")
@@ -26,11 +24,7 @@ func AuthFromEnv(ctx context.Context) Auth {
 		if iss == "" {
 			return nil
 		}
-		v, err := auth.NewVerifier(ctx, auth.Config{Issuer: iss})
-		if err != nil {
-			log.Fatalf("startup: verifier for %s: %v", iss, err)
-		}
-		return v
+		return auth.NewVerifier(iss)
 	}
 	var users []string
 	for _, a := range strings.Split(os.Getenv("USER_AUDIENCES"), ",") {
@@ -39,7 +33,7 @@ func AuthFromEnv(ctx context.Context) Auth {
 		}
 	}
 	id := auth.Identifier{Users: verifier(issuer)}
-	id.Services = id.Users // same issuer: one discovery and JWKS cache, not two
+	id.Services = id.Users // same issuer: one set of keys, not two
 	if svcIssuer != issuer {
 		id.Services = verifier(svcIssuer)
 	}
