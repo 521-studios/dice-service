@@ -44,21 +44,27 @@ type devicesResponse struct {
 // deviceOwner identifies a caller who can manage devices: a signed-in user or
 // a PAT with dice.write. A service token manages none.
 func (s *server) deviceOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
+	caller, ok := s.deviceCaller(w, r)
+	return caller.Sub, ok
+}
+
+// deviceCaller is deviceOwner for a route that also asks who is acting.
+func (s *server) deviceCaller(w http.ResponseWriter, r *http.Request) (auth.Caller, bool) {
 	caller, ok := s.caller(w, r, s.rollRules)
 	switch {
 	case !ok:
-		return "", false
+		return auth.Caller{}, false
 	case caller.Kind == auth.Anonymous:
 		writeAuthError(w, http.StatusUnauthorized, authError{Error: "invalid_token", Description: "sign in to manage your dice"})
-		return "", false
+		return auth.Caller{}, false
 	case caller.Kind == auth.Service:
 		writeAuthError(w, http.StatusForbidden, authError{Error: "insufficient_scope", Description: "a service token can't manage a user's dice"})
-		return "", false
+		return auth.Caller{}, false
 	case s.devices == nil:
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "dice aren't registered here"})
-		return "", false
+		return auth.Caller{}, false
 	}
-	return caller.Sub, true
+	return caller, true
 }
 
 func decodeDevice(w http.ResponseWriter, r *http.Request) (deviceRequest, bool) {

@@ -28,6 +28,11 @@ type rollRequest struct {
 	// OnBehalfOf is the user a service caller rolls for. Only a service
 	// token may set it: the dice:roll registration is the trust boundary.
 	OnBehalfOf string `json:"on_behalf_of"`
+	// ActedBy is the user who is acting as OnBehalfOf, and ActedSID that
+	// session's id at the service: both or neither, from a service whose own
+	// acting-as doesn't come through a token. Logged, never in an answer.
+	ActedBy  string `json:"acted_by"`
+	ActedSID string `json:"acted_sid"`
 	// ReportedBy "pixels-app": a service passing on a face the Pixels phone
 	// app sent it (lets-roll, for a bound die). Checked, but it changes nothing.
 	ReportedBy string `json:"reported_by"`
@@ -144,6 +149,14 @@ func (s *server) roll(w http.ResponseWriter, r *http.Request) {
 	if req.ReportedBy != "" && (caller.Kind != auth.Service || req.ReportedBy != "pixels-app") {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: `reported_by must be "pixels-app", from a service token`})
 		return
+	}
+	if req.ActedBy != "" || req.ActedSID != "" {
+		// on_behalf_of means a service token too, checked above.
+		if req.ActedBy == "" || req.ActedSID == "" || req.OnBehalfOf == "" {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "acted_by, acted_sid and on_behalf_of go together"})
+			return
+		}
+		logActing(r, req.ActedBy, req.OnBehalfOf, req.ActedSID)
 	}
 	owner, via := attribute(caller, req.OnBehalfOf)
 	s.rollFor(r.Context(), w, owner, via, req)

@@ -68,7 +68,7 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 ## Backends rolling for users
 
-A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
+A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. If someone at your end is acting as that user, add `"acted_by": "<their sub>"` and `"acted_sid": "<your app>:<session id>"`, always both (if the acting-as came to you in a 521 token, send its `act.sub` and `sid` unchanged, with no prefix); they're logged and never shown. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
 
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
@@ -91,7 +91,7 @@ A roll that names a device must come from its owner (or a backend's `on_behalf_o
 ### The Pixels phone app
 
 The Pixels app can post every roll to a webhook. To point it at the dice service:
-1. `POST /api/dice/hook` (signed in) returns `{"hook_token","webhook_path"}`. The token is shown only once. Making a new one stops the old one working.
+1. `POST /api/dice/hook` (signed in) returns `{"hook_token","webhook_path"}`. The token is shown only once. Making a new one stops the old one working. It's a 403 while someone is acting as you.
 2. In the Pixels app, set the webhook URL to `https://<521 host><webhook_path>`.
 
 Each roll then lands in your history (`via: pixels-app`) and in that die's own counts. A die you haven't registered is registered to you on its first roll. One that's registered to someone else is refused with a 409, as `POST /api/dice/devices` would. `GET /api/dice/hook` says when your token was made, and `DELETE /api/dice/hook` revokes it.
