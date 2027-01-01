@@ -74,19 +74,19 @@ func (id Identifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 	case id.Users == nil:
 		return Caller{}, fmt.Errorf("%w: sign-in isn't configured here", ErrUnauthorized)
 	}
-	tok, err := id.Users.verify(r.Context(), user, "")
+	tok, err := id.Users.verify(r.Context(), user)
 	if err != nil {
 		return Caller{}, refused(err)
 	}
-	aud := tok.Audience()
+	aud := tok.Audience
 	switch {
 	case rules.PATAudience != "" && slices.Contains(aud, rules.PATAudience):
-		if !hasScope(tok, rules.PATScope) {
+		if !tok.hasScope(rules.PATScope) {
 			return Caller{}, &ScopeError{Scope: rules.PATScope}
 		}
-		return Caller{Kind: PAT, Sub: tok.Subject()}, nil
+		return Caller{Kind: PAT, Sub: tok.Subject}, nil
 	case slices.ContainsFunc(aud, func(a string) bool { return slices.Contains(rules.UserAudiences, a) }):
-		return Caller{Kind: User, Sub: tok.Subject()}, nil
+		return Caller{Kind: User, Sub: tok.Subject}, nil
 	}
 	// A service audience in a user header lands here too: service tokens only
 	// ever ride in X-Service-Token.
@@ -97,20 +97,20 @@ func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (
 	if rules.ServiceAudience == "" || id.Services == nil {
 		return Caller{}, fmt.Errorf("%w: service tokens aren't accepted here", ErrUnauthorized)
 	}
-	tok, err := id.Services.verify(r.Context(), raw, rules.ServiceAudience)
+	tok, err := id.Services.verify(r.Context(), raw)
 	switch {
 	case err != nil:
-	case tok.Expiration().IsZero(): // jwx accepts a token with no exp
-		err = errors.New("service token has no exp")
-	case time.Until(tok.Expiration()) > maxServiceTTL:
+	case !slices.Contains(tok.Audience, rules.ServiceAudience):
+		err = fmt.Errorf("token audience %v isn't accepted here", tok.Audience)
+	case time.Until(tok.ExpiresAt.Time) > maxServiceTTL:
 		err = errors.New("service token lives longer than 5 minutes")
-	case !hasScope(tok, rules.ServiceScope):
+	case !tok.hasScope(rules.ServiceScope):
 		err = &ScopeError{Scope: rules.ServiceScope}
 	}
 	if err != nil {
 		return Caller{}, refused(err)
 	}
-	return Caller{Kind: Service, Sub: tok.Subject()}, nil
+	return Caller{Kind: Service, Sub: tok.Subject}, nil
 }
 
 // refused is a 401 for a credential that failed its checks. An outage is

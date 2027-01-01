@@ -83,7 +83,7 @@ func main() {
 		stats = r
 	}
 	anon := &throttle.Throttle{DB: db, Table: table, Max: 300, Window: 5 * time.Minute}
-	h, err := api.New(originVerify, api.AuthFromEnv(ctx), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}, letsRoll(ctx, sm), entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
+	h, err := api.New(originVerify, api.AuthFromEnv(), anon, &history.Store{DB: db, Table: table}, &devices.Store{DB: db, Table: table}, &hooks.Store{DB: db, Table: table}, letsRoll(ctx, sm), entropy.NewPool(db, table), fairness.New(db, table, ulid.Make().String()), stats)
 	if err != nil {
 		log.Fatalf("startup: %v", err)
 	}
