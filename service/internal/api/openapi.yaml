@@ -83,6 +83,9 @@ components:
         on_behalf_of:
           type: string
           description: Service tokens only. The user (sub) the roll is for; it goes to their history.
+        acted_by:
+          type: string
+          description: Service tokens only, with on_behalf_of. The user (sub) who is acting as that person. It's logged, and no answer shows it.
         reported_by:
           type: string
           enum: [pixels-app]
@@ -416,7 +419,7 @@ paths:
                   webhook_path: {type: string}
                   created_at: {type: string, format: date-time}
         "401": {description: Not signed in, or the credential was refused, content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
-        "403": {description: "A PAT without dice.write, or a service token", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
+        "403": {description: "A PAT without dice.write, a service token, or someone acting as you", content: {application/json: {schema: {$ref: "#/components/schemas/AuthError"}}}}
         "500": {description: Try again, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     get:
       summary: Whether you have a webhook token, and when it was made (never the token itself)

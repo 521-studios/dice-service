@@ -262,7 +262,23 @@ func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token,
 	if _, ok := tok.Get("azp"); ok {
 		return nil, errors.New("an ID token is not a bearer token")
 	}
+	if _, ok := actor(tok); !ok {
+		return nil, errors.New("token has an act that names nobody")
+	}
 	return tok, nil
+}
+
+// actor reads the act claim (RFC 8693): the sub of whoever is acting as the
+// token's subject, "" when nobody is. An act that's there but names nobody is
+// not ok: passing it would hide that someone is acting.
+func actor(tok jwt.Token) (sub string, ok bool) {
+	act, present := tok.Get("act")
+	if !present {
+		return "", true
+	}
+	m, _ := act.(map[string]any)
+	sub, _ = m["sub"].(string)
+	return sub, sub != ""
 }
 
 // ServiceTokenHeader carries a service (client-credentials) token. User tokens

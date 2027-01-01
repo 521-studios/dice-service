@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
 // Caller is who a request is attributed to.
@@ -15,6 +17,19 @@ type Caller struct {
 	// Sub is the user for user and PAT tokens, and the client id for a
 	// service token (the API resolves on_behalf_of itself). "" if anonymous.
 	Sub string
+	// Actor is the sub of whoever is acting as Sub, and Session the id of
+	// that acting-as session (sid). Both "" when they are themselves.
+	Actor   string
+	Session string
+}
+
+// newCaller is the caller of a token verify has passed.
+func newCaller(kind CallerKind, tok jwt.Token) Caller {
+	c := Caller{Kind: kind, Sub: tok.Subject()}
+	if c.Actor, _ = actor(tok); c.Actor != "" {
+		c.Session, _ = tok.PrivateClaims()["sid"].(string)
+	}
+	return c
 }
 
 type CallerKind string
@@ -84,9 +99,9 @@ func (id Identifier) Identify(r *http.Request, rules Rules) (Caller, error) {
 		if !hasScope(tok, rules.PATScope) {
 			return Caller{}, &ScopeError{Scope: rules.PATScope}
 		}
-		return Caller{Kind: PAT, Sub: tok.Subject()}, nil
+		return newCaller(PAT, tok), nil
 	case slices.ContainsFunc(aud, func(a string) bool { return slices.Contains(rules.UserAudiences, a) }):
-		return Caller{Kind: User, Sub: tok.Subject()}, nil
+		return newCaller(User, tok), nil
 	}
 	// A service audience in a user header lands here too: service tokens only
 	// ever ride in X-Service-Token.
@@ -110,7 +125,7 @@ func (id Identifier) identifyService(r *http.Request, raw string, rules Rules) (
 	if err != nil {
 		return Caller{}, refused(err)
 	}
-	return Caller{Kind: Service, Sub: tok.Subject()}, nil
+	return newCaller(Service, tok), nil
 }
 
 // refused is a 401 for a credential that failed its checks. An outage is

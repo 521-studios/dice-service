@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -140,7 +141,16 @@ func (s *server) caller(w http.ResponseWriter, r *http.Request, rules auth.Rules
 		}
 		return c, false
 	}
+	if c.Actor != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		logActing(r, c.Actor, c.Sub, c.Session)
+	}
 	return c, true
+}
+
+// logActing records a write made by someone acting as sub, in the words the
+// other 521 APIs use (521-architect impersonation.md).
+func logActing(r *http.Request, act, sub, sid string) {
+	slog.Info("impersonated write", "act", act, "sub", sub, "sid", sid, "method", r.Method, "path", r.URL.Path)
 }
 
 // authError is a 401 or 403 body (public-api.md §2): error is an RFC 6750

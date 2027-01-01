@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/521studios/dice-service/internal/auth"
 	"github.com/521studios/dice-service/internal/devices"
 	"github.com/521studios/dice-service/internal/dice"
 	"github.com/521studios/dice-service/internal/forward"
@@ -34,22 +35,27 @@ type hookResponse struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// hookOwner is deviceOwner for the hook routes, which also need the store.
-func (s *server) hookOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
-	sub, ok := s.deviceOwner(w, r)
+// hookOwner is deviceCaller for the hook routes, which also need the store.
+func (s *server) hookOwner(w http.ResponseWriter, r *http.Request) (auth.Caller, bool) {
+	caller, ok := s.deviceCaller(w, r)
 	if ok && s.hooks == nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "webhooks aren't kept here"})
-		return "", false
+		return auth.Caller{}, false
 	}
-	return sub, ok
+	return caller, ok
 }
 
 func (s *server) mintHook(w http.ResponseWriter, r *http.Request) {
-	sub, ok := s.hookOwner(w, r)
+	caller, ok := s.hookOwner(w, r)
 	if !ok {
 		return
 	}
-	tok, at, err := s.hooks.Mint(r.Context(), sub)
+	// The token would outlive the acting-as session.
+	if caller.Actor != "" {
+		writeAuthError(w, http.StatusForbidden, authError{Error: "insufficient_scope", Description: "you can't make a webhook token while acting as someone"})
+		return
+	}
+	tok, at, err := s.hooks.Mint(r.Context(), caller.Sub)
 	if err != nil {
 		log.Printf("hooks: %v", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "try again shortly"})
@@ -60,20 +66,20 @@ func (s *server) mintHook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) getHook(w http.ResponseWriter, r *http.Request) {
-	sub, ok := s.hookOwner(w, r)
+	caller, ok := s.hookOwner(w, r)
 	if !ok {
 		return
 	}
-	at, err := s.hooks.Created(r.Context(), sub)
+	at, err := s.hooks.Created(r.Context(), caller.Sub)
 	s.hookResult(w, err, func() { writeJSON(w, http.StatusOK, hookResponse{CreatedAt: at}) })
 }
 
 func (s *server) revokeHook(w http.ResponseWriter, r *http.Request) {
-	sub, ok := s.hookOwner(w, r)
+	caller, ok := s.hookOwner(w, r)
 	if !ok {
 		return
 	}
-	err := s.hooks.Revoke(r.Context(), sub)
+	err := s.hooks.Revoke(r.Context(), caller.Sub)
 	s.hookResult(w, err, func() { w.WriteHeader(http.StatusNoContent) })
 }
 
