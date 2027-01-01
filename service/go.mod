@@ -1,4 +1,4 @@
-module github.com/521studios/dice-service
+module github.com/521-studios/dice-service/service
 
 go 1.26.0
 

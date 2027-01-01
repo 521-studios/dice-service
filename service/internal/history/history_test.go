@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,11 +40,25 @@ func (f *fake) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*
 	if f.rows[pk] == nil {
 		f.rows[pk] = map[string]map[string]types.AttributeValue{}
 	}
-	if _, dup := f.rows[pk][sk]; dup && aws.ToString(in.ConditionExpression) == "attribute_not_exists(pk)" {
-		return nil, &types.ConditionalCheckFailedException{}
+	if old, dup := f.rows[pk][sk]; dup && aws.ToString(in.ConditionExpression) == "attribute_not_exists(pk)" {
+		e := &types.ConditionalCheckFailedException{}
+		if in.ReturnValuesOnConditionCheckFailure == types.ReturnValuesOnConditionCheckFailureAllOld {
+			e.Item = old
+		}
+		return nil, e
 	}
 	f.rows[pk][sk] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
+}
+
+func (f *fake) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if !aws.ToBool(in.ConsistentRead) {
+		return nil, errors.New("fake: an eventually consistent read could miss the roll")
+	}
+	return &dynamodb.GetItemOutput{Item: f.rows[s(in.Key["pk"])][s(in.Key["sk"])]}, nil
 }
 
 func (f *fake) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
@@ -99,8 +115,8 @@ func TestPutList(t *testing.T) {
 	if err := st.Put(ctx, "u2", Record{RollID: "01Z", At: t0, Result: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Put(ctx, "u1", Record{RollID: "01C", At: t0, Result: json.RawMessage(`{}`)}); err == nil {
-		t.Error("a duplicate roll id overwrote the stored roll")
+	if err := st.Put(ctx, "u1", Record{RollID: "01C", At: t0, Result: json.RawMessage(`{}`)}); !errors.Is(err, ErrExists) {
+		t.Errorf("a duplicate roll id: %v, want ErrExists", err)
 	}
 
 	// Page through newest first, two rows read per page.
@@ -137,5 +153,47 @@ func TestPutList(t *testing.T) {
 	}
 	if _, _, err := st.List(ctx, "u1", "", 2); err == nil {
 		t.Error("query error swallowed")
+	}
+}
+
+func TestGet(t *testing.T) {
+	db := &fake{rows: map[string]map[string]map[string]types.AttributeValue{}}
+	st := &Store{DB: db, Table: "t"}
+	ctx := context.Background()
+	want := Record{RollID: "01A", At: time.Unix(1_800_000_000, 0).UTC(), Via: "svc", Result: json.RawMessage(`{"total":4}`), Request: "digest"}
+	if err := st.Put(ctx, "u1", want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Get(ctx, "u1", "01A"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v %v, want %+v", got, err, want)
+	}
+	if b, _ := json.Marshal(want); strings.Contains(string(b), "digest") {
+		t.Errorf("the roll list would show the digest: %s", b)
+	}
+	// The SDK retrying a write that had landed isn't a repeat; the same roll
+	// made a nanosecond later is.
+	if err := st.Put(ctx, "u1", want); err != nil {
+		t.Errorf("our own row again: %v", err)
+	}
+	later := want
+	later.At = later.At.Add(1)
+	if err := st.Put(ctx, "u1", later); !errors.Is(err, ErrExists) {
+		t.Errorf("another roll with the id: %v, want ErrExists", err)
+	}
+	for _, k := range [][2]string{{"u1", "01B"}, {"u2", "01A"}} {
+		if _, err := st.Get(ctx, k[0], k[1]); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%v: %v, want ErrNotFound", k, err)
+		}
+	}
+	db.rows["USER#u1"]["ROLL#01C"] = map[string]types.AttributeValue{"sk": &types.AttributeValueMemberS{Value: "ROLL#01C"}}
+	if _, err := st.Get(ctx, "u1", "01C"); err == nil {
+		t.Error("a row without doc is not an error")
+	}
+	db.err = errors.New("boom")
+	if _, err := st.Get(ctx, "u1", "01A"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("read error: %v", err)
+	}
+	if err := st.Put(ctx, "u1", want); err == nil || errors.Is(err, ErrExists) {
+		t.Errorf("write error: %v", err)
 	}
 }

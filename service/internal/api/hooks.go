@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/521studios/dice-service/internal/devices"
-	"github.com/521studios/dice-service/internal/dice"
-	"github.com/521studios/dice-service/internal/forward"
-	"github.com/521studios/dice-service/internal/hooks"
+	"github.com/521-studios/dice-service/service/dice"
+	"github.com/521-studios/dice-service/service/internal/devices"
+	"github.com/521-studios/dice-service/service/internal/forward"
+	"github.com/521-studios/dice-service/service/internal/hooks"
 )
 
 // Hooks keeps each user's Pixels webhook token (hooks.Store).

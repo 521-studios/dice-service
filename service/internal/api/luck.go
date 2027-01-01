@@ -4,7 +4,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/521studios/dice-service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/fairness"
 )
 
 type luckResponse struct {

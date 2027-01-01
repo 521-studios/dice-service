@@ -15,11 +15,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/521studios/dice-service/internal/api"
-	"github.com/521studios/dice-service/internal/devices"
-	"github.com/521studios/dice-service/internal/fairness"
-	"github.com/521studios/dice-service/internal/history"
-	"github.com/521studios/dice-service/internal/hooks"
+	"github.com/521-studios/dice-service/service/internal/api"
+	"github.com/521-studios/dice-service/service/internal/devices"
+	"github.com/521-studios/dice-service/service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/history"
+	"github.com/521-studios/dice-service/service/internal/hooks"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 )

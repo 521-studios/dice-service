@@ -16,7 +16,7 @@ service/internal/devices Pixels registry: DEVICE#<pixel_id>/DEVICE (owner, sides
 service/internal/hooks   Pixels app webhook tokens: HOOK#<sha256>/HOOK (owner) + USER#<sub>/HOOK (hash, created_at); the token is never stored
 service/internal/throttle per-IP fixed-window counter for anonymous rolls
 service/internal/entropy quantum pool: pop ANU chunks per die (entropy.go), refill from ANU (refill.go)
-service/internal/dice    parser, evaluator, Source seam, rejection sampler, structured formulas
+service/dice            the roller: parser, evaluator, Source seam, rejection sampler, structured formulas. Importable: other services use it as `github.com/521-studios/dice-service/service/dice` (play-service's fallback). Standard library only; an exported change can break them
 service/internal/stats   chi-squared, G, KS, runs, autocorrelation (CI battery and the daily fairness job)
 clients/dice-pixels     @521studios/dice-pixels: pair Pixels (Web Bluetooth), reconnect, emit {pixel_id, sides, face, battery}; no network. pixels-web-connect pinned to 1.3.1 (its source repo is gone; 521-architect #50) and imported only here. `npm test` (node --test)
 terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm, fairness function/bucket/schedule/alarm (grants in 521-infra's dice-service-deploy module)
@@ -37,11 +37,12 @@ docs/                    build-your-own-client.md, rotate-origin-verify.md, fair
 - The Pixels app webhook (`/api/dice/pixels/webhook/<token>`) has no Authorization: the path token is the credential (`hooks.Store`, looked up by hash). Its rolls are the owner's, `via: pixels-app`; an unregistered Pixel is claimed on its first roll (architect-approved; someone else's is a 409).
 - A die bound to lets-roll is forwarded (`internal/forward`, 521-architect #49): POST `<LETS_ROLL_URL>/api/v1/games/<game>/pixel_rolls` with an `lr:pixel-roll` client-credentials token (client secret `auth-service/<env>/clients/dice-<env>`, read at cold start; missing = no forwarding). lets-roll rolls it and calls `/roll` with `reported_by: "pixels-app"` (service tokens only; it no longer changes how anything is counted). Delivered = 200, nothing kept here; a timeout or any 5xx = 202, nothing kept (never count twice; lets-roll's CloudFront turns a mid-roll 502 into a 503); no connection or a 4xx = kept here as an unbound roll. No retries.
 - `on_behalf_of` is honoured only from a service token (the dice:roll registration is the trust boundary); anything else is a 400.
+- `roll_id` (service token with `on_behalf_of` only) is the caller's own ULID, and the history row `USER#<sub>/ROLL#<roll_id>` is the lock: a repeat gets the stored result, two at once give the one that saved first, and a different request (digest in the row's `request`, which includes the service) is a 409. A repeat counts nothing.
 - Anonymous rolls are throttled per `X-Viewer-Ip` (trusted only behind the origin gate): 300 per 5 min, failing closed.
 - Attributed rolls are returned only after they're saved to history; a failed save is a 500 with no result. Never send 502/503/504: lets-roll's CloudFront replaces them with its HTML maintenance page.
 - Keep `openapi.yaml` in step with the routes (`TestOpenAPIMatchesRoutes`) and `docs/build-your-own-client.md` in step with both.
 
-## Notation (`internal/dice/parse.go` has the grammar)
+## Notation (`dice/parse.go` has the grammar)
 A DiceBag port with today's semantics: options `e d k r t`, left-to-right `+ - * /` with floor division (Ruby's), numbers capped at 1000 (DiceBag's 999, raised for d1000), repeated option = last wins, option value 0 = off.
 Fixes over DiceBag. Each is a 400 with the character position, where DiceBag silently reset the value or looped:
 - A leading constant (`5+1d4`) is allowed, and `kl`/`dh` are added.
@@ -70,7 +71,7 @@ Results keep lets-roll's JSON shape (`structured_result`, `discarded_*`, `tally`
 - Tests use `Scripted` (exact faces) and `Seeded` (PCG through the sampler).
 
 ## Tests
-`cd service && go test ./...` runs everything in about 3 s, including the 10⁶-roll seeded battery; `-short` skips the battery. Fuzz with `go test ./internal/dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s`.
+`cd service && go test ./...` runs everything in about 3 s, including the 10⁶-roll seeded battery; `-short` skips the battery. Fuzz with `go test ./dice -run '^$' -fuzz=FuzzRoll -fuzztime=60s`.
 
 ares is shared and runs production containers; unthrottled test runs overloaded it on 2026-12-17. On ares every Go build or test, including reviewers', runs as:
 ```

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/521studios/dice-service/internal/auth"
-	"github.com/521studios/dice-service/internal/devices"
-	"github.com/521studios/dice-service/internal/dice"
+	"github.com/521-studios/dice-service/service/dice"
+	"github.com/521-studios/dice-service/service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/devices"
 )
 
 // fakeDevices: px20 is alice's d20; err fails every call.

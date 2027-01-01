@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/521studios/dice-service/internal/auth"
-	"github.com/521studios/dice-service/internal/dice"
-	"github.com/521studios/dice-service/internal/entropy"
-	"github.com/521studios/dice-service/internal/fairness"
-	"github.com/521studios/dice-service/internal/forward"
-	"github.com/521studios/dice-service/internal/history"
+	"github.com/521-studios/dice-service/service/dice"
+	"github.com/521-studios/dice-service/service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/entropy"
+	"github.com/521-studios/dice-service/service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/forward"
+	"github.com/521-studios/dice-service/service/internal/history"
 )
 
 // OriginVerifyHeader carries the shared secret CloudFront adds to every
@@ -77,6 +77,7 @@ type Limiter interface {
 // History stores signed-in users' rolls; history.Store is one.
 type History interface {
 	Put(ctx context.Context, sub string, rec history.Record) error
+	Get(ctx context.Context, sub, rollID string) (history.Record, error)
 	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
 }
 

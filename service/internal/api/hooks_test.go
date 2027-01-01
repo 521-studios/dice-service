@@ -9,12 +9,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/521studios/dice-service/internal/auth"
-	"github.com/521studios/dice-service/internal/devices"
-	"github.com/521studios/dice-service/internal/dice"
-	"github.com/521studios/dice-service/internal/fairness"
-	"github.com/521studios/dice-service/internal/forward"
-	"github.com/521studios/dice-service/internal/hooks"
+	"github.com/521-studios/dice-service/service/dice"
+	"github.com/521-studios/dice-service/service/internal/auth"
+	"github.com/521-studios/dice-service/service/internal/devices"
+	"github.com/521-studios/dice-service/service/internal/fairness"
+	"github.com/521-studios/dice-service/service/internal/forward"
+	"github.com/521-studios/dice-service/service/internal/hooks"
 )
 
 // fakeHooks: alice has hook "521_hook_alice"; err fails every call.
