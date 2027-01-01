@@ -70,6 +70,8 @@ curl -s https://<521 host>/api/dice/roll -H "Authorization: Bearer $TOKEN" -d '{
 
 A 521 backend sends a client-credentials token with scope `dice:roll` in `X-Service-Token`, plus `"on_behalf_of": "<user sub>"`. The roll goes to that user's history, marked with `via: <client>`. Only service tokens may set `on_behalf_of`. Ask the 521 auth team to register a client. `"reported_by": "pixels-app"` is still accepted from service tokens, but it changes nothing.
 
+To make a roll safe to ask for again, also send `"roll_id"`, a new ULID of yours. If you time out, send the same request with the same id: you get the roll already made, or a new one if there wasn't one, and it's counted once. The same id with a different request is a 409.
+
 `source` says where the dice came from: `quantum` (ANU's quantum random numbers, while the pool has any), `csprng` (the server's cryptographic generator), `pixels` (physical dice), or `mixed`.
 
 ## Physical dice (Pixels)

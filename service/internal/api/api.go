@@ -77,6 +77,7 @@ type Limiter interface {
 // History stores signed-in users' rolls; history.Store is one.
 type History interface {
 	Put(ctx context.Context, sub string, rec history.Record) error
+	Get(ctx context.Context, sub, rollID string) (history.Record, error)
 	List(ctx context.Context, sub, before string, limit int) ([]history.Record, string, error)
 }
 
