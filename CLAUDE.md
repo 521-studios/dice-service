@@ -1,6 +1,6 @@
 # dice-service
 
-The 521 dice roller as a service: anyone rolls, every app calls it, and fairness is tracked publicly. Go Lambda behind `/api/dice/*`. Design: `../521-architect/docs/architecture/dice-service.md`. Epic: `bd_521Studios-ej33`. Lane: 521-dice.
+The 521 dice roller as a service: anyone rolls, every app calls it, and fairness is tracked publicly. Go Lambda behind `/api/dice/*`. Design: `../521-architect/docs/architecture/dice-service.md`. Epic: `bd_521Studios-ej33`. **Read [docs/LANE.md](docs/LANE.md) first**: the release that's waiting, Devon's decisions, what to check before a merge and after a deploy, and the traps.
 
 ## Layout
 ```
@@ -20,7 +20,7 @@ service/internal/dice    parser, evaluator, Source seam, rejection sampler, stru
 service/internal/stats   chi-squared, G, KS, runs, autocorrelation (CI battery and the daily fairness job)
 clients/dice-pixels     @521studios/dice-pixels: pair Pixels (Web Bluetooth), reconnect, emit {pixel_id, sides, face, battery}; no network. pixels-web-connect pinned to 1.3.1 (its source repo is gone; 521-architect #50) and imported only here. `npm test` (node --test)
 terraform/               Lambda (arm64), Function URL, DynamoDB table + stream, origin-verify secret, IAM, refill trigger/schedule/alarm, fairness function/bucket/schedule/alarm (grants in 521-infra's dice-service-deploy module)
-docs/                    build-your-own-client.md, rotate-origin-verify.md, fairness-data.md (export format)
+docs/                    LANE.md (start here), build-your-own-client.md, rotate-origin-verify.md, fairness-data.md (export format)
 .reviewers/              review-loop roster (Go set from party-treasure-api, plus dice-correctness-reviewer)
 .githooks/pre-commit     gofmt gate (`git config core.hooksPath .githooks`)
 .github/workflows/       ci.yml (gofmt, vet, test, race, fuzz), deploy.yml (staging on merge)
